@@ -357,15 +357,15 @@ class LeafyWebFooter extends ConsumerWidget {
     );
   }
 
-  // Section 4: LEAFYAYUR
+  // Section 4: LEAFY WELLNESS
   Widget _buildLeafyayurSection(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionHeader('LEAFYAYUR'),
+        _buildSectionHeader('LEAFY WELLNESS'),
         const SizedBox(height: 4),
         const Text(
-          'Discover authentic Ayurvedic products, organic wellness solutions & natural living with Leafyayur by LeafyMart.',
+          'Discover authentic products, wellness essentials & holistic living with LeafyMart.',
           style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
         ),
         const SizedBox(height: 14),
@@ -386,7 +386,7 @@ class LeafyWebFooter extends ConsumerWidget {
                   Icon(Icons.eco, color: AppColors.primaryGreen, size: 20),
                   SizedBox(width: 8),
                   Text(
-                    'Explore Leafyayur',
+                    'Explore LeafyMart',
                     style: TextStyle(color: AppColors.primaryGreen, fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   SizedBox(width: 4),
