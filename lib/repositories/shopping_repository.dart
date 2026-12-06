@@ -47,28 +47,33 @@ class ShoppingRepository {
   final List<SalesProduct> _cartItems = [];
   final List<String> _wishlistProductIds = [];
 
-  // Fetch products directly from Firestore first (fast, leverages Firestore cache) with Server API fallback
+  /// Strict case-sensitive Boolean check for `ProductActive == true`.
+  /// Excludes `false`, `null`, missing field, `"true"` (String), `1` (int), and any non-Boolean value.
+  static bool isProductActive(Map<String, dynamic> data) =>
+      data['ProductActive'] is bool && data['ProductActive'] == true;
+
+  // Fetch active products directly from Firestore first (fast, leverages Firestore cache) with Server API fallback
   Future<List<ProductPerformance>> getProducts() async {
     try {
       if (firestore != null) {
-        debugPrint('[ShoppingRepository] Fetching products directly from Firestore...');
+        debugPrint('[ShoppingRepository] Fetching active products directly from Firestore...');
         final snapshot = await firestore!
             .collection('products')
+            .where('ProductActive', isEqualTo: true)
             .get()
             .timeout(const Duration(seconds: 5));
-        if (snapshot.docs.isNotEmpty) {
-          final list = <ProductPerformance>[];
-          for (final doc in snapshot.docs) {
-            try {
-              final data = Map<String, dynamic>.from(doc.data());
-              data['id'] = doc.id;
-              list.add(ProductPerformance.fromJson(data));
-            } catch (docErr) {
-              debugPrint('[ShoppingRepository] Error parsing Firestore doc ${doc.id}: $docErr');
-            }
+        final list = <ProductPerformance>[];
+        for (final doc in snapshot.docs) {
+          try {
+            final data = Map<String, dynamic>.from(doc.data());
+            if (!isProductActive(data)) continue;
+            data['id'] = doc.id;
+            list.add(ProductPerformance.fromJson(data));
+          } catch (docErr) {
+            debugPrint('[ShoppingRepository] Error parsing Firestore doc ${doc.id}: $docErr');
           }
-          if (list.isNotEmpty) return list;
         }
+        return list;
       }
     } catch (e) {
       debugPrint('[ShoppingRepository] Firestore products fetch error, falling back to Server API: $e');
@@ -78,20 +83,20 @@ class ShoppingRepository {
     try {
       debugPrint('[ShoppingRepository] Falling back to Server API for products...');
       final response = await _apiClient.get('/api/products');
-      if (response != null && response is List && response.isNotEmpty) {
+      if (response != null && response is List) {
         final list = <ProductPerformance>[];
         for (final item in response) {
           try {
-            if (item is Map<String, dynamic>) {
-              list.add(ProductPerformance.fromJson(item));
-            } else if (item is Map) {
-              list.add(ProductPerformance.fromJson(Map<String, dynamic>.from(item)));
-            }
+            final map = item is Map<String, dynamic>
+                ? item
+                : (item is Map ? Map<String, dynamic>.from(item) : null);
+            if (map == null || !isProductActive(map)) continue;
+            list.add(ProductPerformance.fromJson(map));
           } catch (itemErr) {
             debugPrint('[ShoppingRepository] Error parsing API product item: $itemErr');
           }
         }
-        if (list.isNotEmpty) return list;
+        return list;
       }
     } catch (e) {
       debugPrint('[ShoppingRepository] Server API fetch error for products: $e');
@@ -99,7 +104,7 @@ class ShoppingRepository {
     return [];
   }
 
-  // Fetch product by ID
+  // Fetch active product by ID
   Future<ProductPerformance?> getProductById(String id) async {
     try {
       if (firestore != null) {
@@ -108,11 +113,11 @@ class ShoppingRepository {
             .doc(id)
             .get()
             .timeout(const Duration(seconds: 5));
-        if (doc.exists) {
-          final data = doc.data()!;
-          data['id'] = doc.id;
-          return ProductPerformance.fromJson(data);
-        }
+        if (!doc.exists) return null;
+        final data = Map<String, dynamic>.from(doc.data()!);
+        if (!isProductActive(data)) return null;
+        data['id'] = doc.id;
+        return ProductPerformance.fromJson(data);
       }
     } catch (e) {
       debugPrint('[ShoppingRepository] Firestore fetch error for ID $id: $e');
