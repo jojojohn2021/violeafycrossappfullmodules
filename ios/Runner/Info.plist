@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSContactsUsageDescription</key>
+	<string>LeafyMart uses your contacts only when you choose to select a contact while capturing a referral lead. Your contact list is never uploaded.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -87,6 +89,17 @@
 		<string>kmb</string>
 		<string>navipay</string>
 		<string>upi</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.vionature.leafymart</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>leafymart</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

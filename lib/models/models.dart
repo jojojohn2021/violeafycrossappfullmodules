@@ -3,7 +3,23 @@ import '../core/config/env_config.dart';
 
 String sanitizeMobileNumber(dynamic mobile) {
   if (mobile == null) return '';
-  return mobile.toString().replaceAll(RegExp(r'\s+'), '').trim();
+  final raw = mobile.toString().replaceAll(RegExp(r'[\s\-()]'), '').trim();
+  if (raw.isEmpty) return '';
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.isEmpty) return raw;
+  if (raw.startsWith('+')) {
+    return '+$digits';
+  }
+  if (digits.length == 10) {
+    return '+91$digits';
+  }
+  if (digits.length == 11 && digits.startsWith('0')) {
+    return '+91${digits.substring(1)}';
+  }
+  if (digits.length == 12 && digits.startsWith('91')) {
+    return '+$digits';
+  }
+  return '+$digits';
 }
 
 // --- USER & PERMISSIONS ---
@@ -1783,20 +1799,23 @@ class CustomerDeliveryAddress {
     isDefault: json['isDefault'] ?? false,
   );
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'userId': userId.isNotEmpty ? userId : mobileNumber,
-    'customerId': customerId.isNotEmpty ? customerId : userId,
-    'name': name,
-    'mobileNumber': mobileNumber,
-    'email': email,
-    'addressLine': addressLine,
-    'city': city,
-    'district': district,
-    'state': state,
-    'pincode': pincode,
-    'isDefault': isDefault,
-  };
+  Map<String, dynamic> toJson() {
+    final normalizedMobile = sanitizeMobileNumber(mobileNumber);
+    return {
+      'id': id,
+      'userId': userId.isNotEmpty ? userId : normalizedMobile,
+      'customerId': customerId.isNotEmpty ? customerId : userId,
+      'name': name,
+      'mobileNumber': normalizedMobile,
+      'email': email,
+      'addressLine': addressLine,
+      'city': city,
+      'district': district,
+      'state': state,
+      'pincode': pincode,
+      'isDefault': isDefault,
+    };
+  }
 }
 
 class Coupon {

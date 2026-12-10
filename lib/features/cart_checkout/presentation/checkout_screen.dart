@@ -348,7 +348,26 @@ class _AddressDialogState extends ConsumerState<_AddressDialog> {
             child: Column(
               children: [
                 _field(_name, 'Customer name'),
-                _field(_mobile, 'Mobile number', keyboardType: TextInputType.phone),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextFormField(
+                    controller: _mobile,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(10),
+                    ],
+                    validator: (val) => val == null || val.trim().length != 10
+                        ? 'Enter valid 10-digit mobile number'
+                        : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Mobile number',
+                      isDense: true,
+                      prefixText: '+91 ',
+                      prefixStyle: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: TextFormField(
@@ -425,7 +444,7 @@ class _AddressDialogState extends ConsumerState<_AddressDialog> {
                       userId: user.uid,
                       customerId: user.uid,
                       name: _name.text.trim(),
-                      mobileNumber: _mobile.text.trim(),
+                      mobileNumber: sanitizeMobileNumber(_mobile.text),
                       email: _email.text.trim(),
                       addressLine: _address.text.trim(),
                       city: _city.text.trim(),

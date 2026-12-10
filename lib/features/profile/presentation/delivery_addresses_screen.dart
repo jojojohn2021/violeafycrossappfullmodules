@@ -576,8 +576,7 @@ class _DeliveryAddressesScreenState extends ConsumerState<DeliveryAddressesScree
                             return;
                           }
                           if (formKey.currentState!.validate()) {
-                            final rawDigits = contactMobileController.text.trim();
-                            final fullMobile = rawDigits.startsWith('+91') ? rawDigits : '+91 $rawDigits';
+                            final fullMobile = sanitizeMobileNumber(contactMobileController.text);
                             final district = cityController.text.trim();
                             final addr = CustomerDeliveryAddress(
                               id: 'addr_${DateTime.now().millisecondsSinceEpoch}',

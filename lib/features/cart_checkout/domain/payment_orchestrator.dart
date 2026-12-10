@@ -6,6 +6,7 @@ import '../presentation/razorpay_checkout_screen.dart';
 import 'multi_gateway_checkout_helper.dart';
 import 'payment_gateway_config.dart';
 import 'payment_types.dart';
+import 'phonepe_mobile_checkout_helper.dart';
 import 'razorpay_checkout_helper.dart';
 
 export 'payment_gateway_config.dart';
@@ -246,13 +247,14 @@ class PaymentOrchestrator {
     );
   }
 
-  /// PhonePe official Standard Checkout flow (server X-VERIFY + Web popup / Mobile WebView + S2S verify).
+  /// PhonePe official Standard Checkout V2 flow (OAuth + official Mobile SDK v3 on Android/iOS + Web popup + S2S status verify).
   Future<PaymentResult> _payWithPhonePe({
     required Map<String, dynamic> orderData,
     BuildContext? context,
   }) async {
     final orderRes = await _apiClient.post('/api/payment/phonepe/create-order', {
       'orderData': orderData,
+      'platform': kIsWeb ? 'web' : 'mobile',
     });
 
     if (orderRes is! Map || orderRes['success'] != true) {
@@ -262,22 +264,29 @@ class PaymentOrchestrator {
     }
 
     final txnid = orderRes['txnid']?.toString() ?? orderData['id']?.toString() ?? '';
-    final redirectUrl = orderRes['redirectUrl']?.toString() ?? '';
 
     Map<String, dynamic>? callbackData;
     if (kIsWeb) {
+      final redirectUrl = orderRes['redirectUrl']?.toString() ?? '';
       callbackData = await launchWebPhonePeCheckout(
         redirectUrl: redirectUrl,
         transactionId: txnid,
       );
-    } else if (context != null && context.mounted) {
-      callbackData = await HostedGatewayCheckoutScreen.startPhonePe(
-        context,
-        redirectUrl: redirectUrl,
-        transactionId: txnid,
-      );
     } else {
-      return PaymentResult(outcome: PaymentOutcome.initFailed, transactionId: txnid);
+      final merchantId = orderRes['merchantId']?.toString() ?? '';
+      final environment = orderRes['environment']?.toString() ?? 'SANDBOX';
+      final orderId = orderRes['orderId']?.toString() ?? '';
+      final token = orderRes['token']?.toString() ?? '';
+      final flowId = orderRes['flowId']?.toString() ?? txnid;
+      final appSchema = orderRes['appSchema']?.toString() ?? 'leafymart';
+      callbackData = await launchMobilePhonePeSdkCheckout(
+        environment: environment,
+        merchantId: merchantId,
+        flowId: flowId,
+        orderId: orderId,
+        token: token,
+        appSchema: appSchema,
+      );
     }
 
     return _finalizeHostedGatewayResult(

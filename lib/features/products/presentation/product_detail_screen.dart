@@ -10,6 +10,7 @@ import '../../../shared/widgets/product_story_dialog.dart';
 import '../../preorder/presentation/widgets/preorder_widgets.dart';
 import '../../reviews/presentation/customer_reviews_section.dart';
 import '../../banners/banner_module.dart';
+import 'widgets/product_share_menu.dart';
 
 /// Resolves a product by its Firestore document ID.
 /// Uses the already-loaded product list (existing cache) first and only falls back
@@ -308,12 +309,24 @@ class _ProductGalleryState extends ConsumerState<_ProductGallery> {
                       ),
                     ),
             ),
-            if (images.isNotEmpty)
-              Positioned(
-                right: 10,
-                top: 10,
-                child: _RoundIcon(icon: Icons.zoom_out_map, onTap: () => _openZoom(images, selected)),
+            Positioned(
+              right: 10,
+              top: 10,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ProductShareButton(
+                    productId: widget.product.id,
+                    productName: widget.product.name,
+                    productImageUrl: images.isNotEmpty ? images[selected] : null,
+                  ),
+                  if (images.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    _RoundIcon(icon: Icons.zoom_out_map, onTap: () => _openZoom(images, selected)),
+                  ],
+                ],
               ),
+            ),
             if (widget.product.hasProductStory)
               Positioned(
                 left: 10,

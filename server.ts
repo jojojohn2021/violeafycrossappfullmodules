@@ -243,7 +243,23 @@ function normalizeProduct(prod: any) {
 
 function sanitizeMobileNumber(mobile: any): string {
   if (!mobile) return '';
-  return String(mobile).replace(/\s+/g, '').trim();
+  const raw = String(mobile).replace(/[\s\-()]/g, '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return raw;
+  if (raw.startsWith('+')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `+91${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `+91${digits.slice(1)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return `+${digits}`;
+  }
+  return `+${digits}`;
 }
 
 function get10DigitMobile(mobile: any): string {
@@ -291,6 +307,37 @@ function normalizeSalesOrder(order: any): any {
   if (updatedOrder.contactNo) updatedOrder.contactNo = sanitizeMobileNumber(updatedOrder.contactNo);
   if (updatedOrder.phone) updatedOrder.phone = sanitizeMobileNumber(updatedOrder.phone);
   if (updatedOrder.mobile) updatedOrder.mobile = sanitizeMobileNumber(updatedOrder.mobile);
+  if (updatedOrder.shippingAddress && typeof updatedOrder.shippingAddress === 'object' && updatedOrder.shippingAddress.mobileNumber) {
+    updatedOrder.shippingAddress = {
+      ...updatedOrder.shippingAddress,
+      mobileNumber: sanitizeMobileNumber(updatedOrder.shippingAddress.mobileNumber),
+    };
+  }
+  if (updatedOrder.deliveryAddress && typeof updatedOrder.deliveryAddress === 'object' && updatedOrder.deliveryAddress.mobileNumber) {
+    updatedOrder.deliveryAddress = {
+      ...updatedOrder.deliveryAddress,
+      mobileNumber: sanitizeMobileNumber(updatedOrder.deliveryAddress.mobileNumber),
+    };
+  }
+  if (updatedOrder.orderPayload && typeof updatedOrder.orderPayload === 'object') {
+    const nextPayload: any = { ...updatedOrder.orderPayload };
+    if (nextPayload.customerMobile) nextPayload.customerMobile = sanitizeMobileNumber(nextPayload.customerMobile);
+    if (nextPayload.phone) nextPayload.phone = sanitizeMobileNumber(nextPayload.phone);
+    if (nextPayload.mobileNumber) nextPayload.mobileNumber = sanitizeMobileNumber(nextPayload.mobileNumber);
+    if (nextPayload.shippingAddress && typeof nextPayload.shippingAddress === 'object' && nextPayload.shippingAddress.mobileNumber) {
+      nextPayload.shippingAddress = {
+        ...nextPayload.shippingAddress,
+        mobileNumber: sanitizeMobileNumber(nextPayload.shippingAddress.mobileNumber),
+      };
+    }
+    if (nextPayload.deliveryAddress && typeof nextPayload.deliveryAddress === 'object' && nextPayload.deliveryAddress.mobileNumber) {
+      nextPayload.deliveryAddress = {
+        ...nextPayload.deliveryAddress,
+        mobileNumber: sanitizeMobileNumber(nextPayload.deliveryAddress.mobileNumber),
+      };
+    }
+    updatedOrder.orderPayload = nextPayload;
+  }
   return updatedOrder;
 }
 
@@ -328,6 +375,64 @@ async function saveCollectionDoc(col: string, item: any): Promise<void> {
     }
     if (col === 'sales_orders') {
       cleanItem = normalizeSalesOrder(cleanItem);
+    }
+    if (col === 'customer_delivery_addresses') {
+      if (cleanItem.mobileNumber) {
+        cleanItem.mobileNumber = sanitizeMobileNumber(cleanItem.mobileNumber);
+      }
+    }
+    if (col === 'payments') {
+      const mobileVal = sanitizeMobileNumber(
+        cleanItem.customerMobile ||
+        cleanItem.customerPhone ||
+        cleanItem.phone ||
+        cleanItem.orderPayload?.customerMobile ||
+        cleanItem.orderPayload?.phone ||
+        cleanItem.orderPayload?.mobileNumber ||
+        cleanItem.orderPayload?.shippingAddress?.mobileNumber ||
+        cleanItem.shippingAddress?.mobileNumber ||
+        ''
+      );
+      if (mobileVal) {
+        cleanItem.customerMobile = mobileVal;
+        cleanItem.customerPhone = mobileVal;
+        cleanItem.phone = mobileVal;
+      }
+      if (cleanItem.shippingAddress && typeof cleanItem.shippingAddress === 'object' && cleanItem.shippingAddress.mobileNumber) {
+        cleanItem.shippingAddress = {
+          ...cleanItem.shippingAddress,
+          mobileNumber: sanitizeMobileNumber(cleanItem.shippingAddress.mobileNumber),
+        };
+      }
+      if (cleanItem.orderPayload && typeof cleanItem.orderPayload === 'object') {
+        const nextPayload: any = { ...cleanItem.orderPayload };
+        if (nextPayload.customerMobile) nextPayload.customerMobile = sanitizeMobileNumber(nextPayload.customerMobile);
+        if (nextPayload.phone) nextPayload.phone = sanitizeMobileNumber(nextPayload.phone);
+        if (nextPayload.mobileNumber) nextPayload.mobileNumber = sanitizeMobileNumber(nextPayload.mobileNumber);
+        if (nextPayload.shippingAddress && typeof nextPayload.shippingAddress === 'object' && nextPayload.shippingAddress.mobileNumber) {
+          nextPayload.shippingAddress = {
+            ...nextPayload.shippingAddress,
+            mobileNumber: sanitizeMobileNumber(nextPayload.shippingAddress.mobileNumber),
+          };
+        }
+        cleanItem.orderPayload = nextPayload;
+      }
+    }
+    if (col === 'preorders') {
+      if (cleanItem.customerMobile) cleanItem.customerMobile = sanitizeMobileNumber(cleanItem.customerMobile);
+      if (cleanItem.mobileNumber) cleanItem.mobileNumber = sanitizeMobileNumber(cleanItem.mobileNumber);
+      if (cleanItem.deliveryAddress && typeof cleanItem.deliveryAddress === 'object' && cleanItem.deliveryAddress.mobileNumber) {
+        cleanItem.deliveryAddress = {
+          ...cleanItem.deliveryAddress,
+          mobileNumber: sanitizeMobileNumber(cleanItem.deliveryAddress.mobileNumber),
+        };
+      }
+      if (cleanItem.shippingAddress && typeof cleanItem.shippingAddress === 'object' && cleanItem.shippingAddress.mobileNumber) {
+        cleanItem.shippingAddress = {
+          ...cleanItem.shippingAddress,
+          mobileNumber: sanitizeMobileNumber(cleanItem.shippingAddress.mobileNumber),
+        };
+      }
     }
     await adminDb.collection(col).doc(String(item.id)).set(cleanItem, { merge: true });
   } catch (err: any) {
@@ -3407,39 +3512,126 @@ export async function getPayUCredentials(): Promise<{
   return { merchantKey, merchantSalt, environment, checkoutUrl, verifyUrl };
 }
 
-// PhonePe Credentials Helper (Environment / GCP Secret Manager; salt key never exposed to client)
+// PhonePe V2 Credentials & OAuth Token Helper (Environment / GCP Secret Manager; client secret never exposed to client)
+const phonePeTokenCache = new Map<string, { accessToken: string; tokenType: string; expiresAtMs: number }>();
+
 export async function getPhonePeCredentials(): Promise<{
+  clientId: string;
+  clientSecret: string;
+  clientVersion: string;
   merchantId: string;
-  saltKey: string;
-  saltIndex: string;
+  webhookUsername: string;
+  webhookPassword: string;
   environment: 'PRODUCTION' | 'SANDBOX';
+  authUrl: string;
   apiBaseUrl: string;
 }> {
+  let clientId = (process.env.PHONEPE_CLIENT_ID || '').trim();
+  let clientSecret = (process.env.PHONEPE_CLIENT_SECRET || '').trim();
+  let clientVersion = (process.env.PHONEPE_CLIENT_VERSION || '').trim();
   let merchantId = (process.env.PHONEPE_MERCHANT_ID || '').trim();
-  let saltKey = (process.env.PHONEPE_SALT_KEY || '').trim();
-  let saltIndex = (process.env.PHONEPE_SALT_INDEX || '').trim();
+  let webhookUsername = (process.env.PHONEPE_WEBHOOK_USERNAME || '').trim();
+  let webhookPassword = (process.env.PHONEPE_WEBHOOK_PASSWORD || '').trim();
   let envRaw = (process.env.PHONEPE_ENV || '').trim().toUpperCase();
 
+  if (!clientId) {
+    const fetched = await getSecretFromGCP('PHONEPE_CLIENT_ID');
+    if (fetched) clientId = fetched.trim();
+  }
+  if (!clientSecret) {
+    const fetched = await getSecretFromGCP('PHONEPE_CLIENT_SECRET');
+    if (fetched) clientSecret = fetched.trim();
+  }
+  if (!clientVersion) {
+    const fetched = await getSecretFromGCP('PHONEPE_CLIENT_VERSION');
+    if (fetched) clientVersion = fetched.trim();
+  }
   if (!merchantId) {
     const fetched = await getSecretFromGCP('PHONEPE_MERCHANT_ID');
     if (fetched) merchantId = fetched.trim();
   }
-  if (!saltKey) {
-    const fetched = await getSecretFromGCP('PHONEPE_SALT_KEY');
-    if (fetched) saltKey = fetched.trim();
+  if (!webhookUsername) {
+    const fetched = await getSecretFromGCP('PHONEPE_WEBHOOK_USERNAME');
+    if (fetched) webhookUsername = fetched.trim();
   }
-  if (!saltIndex) {
-    const fetched = await getSecretFromGCP('PHONEPE_SALT_INDEX');
-    if (fetched) saltIndex = fetched.trim();
+  if (!webhookPassword) {
+    const fetched = await getSecretFromGCP('PHONEPE_WEBHOOK_PASSWORD');
+    if (fetched) webhookPassword = fetched.trim();
   }
   if (!envRaw) {
     const fetched = await getSecretFromGCP('PHONEPE_ENV');
     if (fetched) envRaw = fetched.trim().toUpperCase();
   }
 
-  const environment: 'PRODUCTION' | 'SANDBOX' = envRaw === 'PRODUCTION' || envRaw === 'PROD' || envRaw === 'LIVE' ? 'PRODUCTION' : 'SANDBOX';
-  const apiBaseUrl = environment === 'PRODUCTION' ? 'https://api.phonepe.com/apis/hermes' : 'https://api-preprod.phonepe.com/apis/pg-sandbox';
-  return { merchantId, saltKey, saltIndex: saltIndex || '1', environment, apiBaseUrl };
+  const environment: 'PRODUCTION' | 'SANDBOX' =
+    envRaw === 'PRODUCTION' || envRaw === 'PROD' || envRaw === 'LIVE' ? 'PRODUCTION' : 'SANDBOX';
+  const authUrl =
+    environment === 'PRODUCTION'
+      ? 'https://api.phonepe.com/apis/identity-manager/v1/oauth/token'
+      : 'https://api-preprod.phonepe.com/apis/pg-sandbox/v1/oauth/token';
+  const apiBaseUrl =
+    environment === 'PRODUCTION'
+      ? 'https://api.phonepe.com/apis/pg'
+      : 'https://api-preprod.phonepe.com/apis/pg-sandbox';
+
+  return {
+    clientId,
+    clientSecret,
+    clientVersion: clientVersion || '1',
+    merchantId,
+    webhookUsername,
+    webhookPassword,
+    environment,
+    authUrl,
+    apiBaseUrl,
+  };
+}
+
+async function getPhonePeV2AccessToken(creds: {
+  clientId: string;
+  clientSecret: string;
+  clientVersion: string;
+  environment: 'PRODUCTION' | 'SANDBOX';
+  authUrl: string;
+}): Promise<{ accessToken: string; tokenType: string }> {
+  const cacheKey = `${creds.environment}:${creds.clientId}:${creds.clientVersion}`;
+  const cached = phonePeTokenCache.get(cacheKey);
+  if (cached && cached.expiresAtMs > Date.now() + 60_000) {
+    return { accessToken: cached.accessToken, tokenType: cached.tokenType };
+  }
+
+  const formBody = new URLSearchParams({
+    client_id: creds.clientId,
+    client_secret: creds.clientSecret,
+    client_version: creds.clientVersion || '1',
+    grant_type: 'client_credentials',
+  });
+
+  const resp = await fetch(creds.authUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: formBody.toString(),
+  });
+
+  const data: any = await resp.json().catch(() => ({}));
+  const accessToken = String(data?.access_token || '').trim();
+  const tokenType = String(data?.token_type || 'O-Bearer').trim() || 'O-Bearer';
+  if (!resp.ok || !accessToken) {
+    console.error('[PhonePe V2 OAuth] Token fetch failed:', resp.status, data);
+    throw new Error(data?.message || data?.error_description || `PhonePe OAuth token failed (${resp.status})`);
+  }
+
+  const rawExpiresAt = Number(data?.expires_at || 0);
+  const expiresAtMs = rawExpiresAt > 1e12
+    ? rawExpiresAt
+    : rawExpiresAt > 1e9
+      ? rawExpiresAt * 1000
+      : Date.now() + 10 * 60_000;
+
+  phonePeTokenCache.set(cacheKey, { accessToken, tokenType, expiresAtMs });
+  return { accessToken, tokenType };
 }
 
 
@@ -5793,7 +5985,7 @@ app.post("/api/payment/payu/webhook", async (req: any, res: any) => {
   }
 });
 
-// --------------------------- 3. PHONEPE GATEWAY -----------------------------
+// --------------------------- 3. PHONEPE GATEWAY (STANDARD CHECKOUT V2) ------
 
 app.post("/api/payment/phonepe/create-order", async (req: any, res: any) => {
   try {
@@ -5801,56 +5993,102 @@ app.post("/api/payment/phonepe/create-order", async (req: any, res: any) => {
     const prep = await validateAndPrepareGatewayOrder(req, orderData);
     const creds = await getPhonePeCredentials();
 
-    if (!creds.merchantId || !creds.saltKey) {
+    if (!creds.clientId || !creds.clientSecret) {
       return res.status(400).json({
         success: false,
-        error: 'PhonePe credentials are not configured on the server (PHONEPE_MERCHANT_ID / PHONEPE_SALT_KEY).',
+        error: 'PhonePe V2 credentials are not configured on the server (PHONEPE_CLIENT_ID / PHONEPE_CLIENT_SECRET).',
       });
     }
 
     const baseUrl = resolvePublicBaseUrl(req);
-    const merchantTransactionId = prep.transactionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 35);
-    const cleanPhone = String(orderData.customerMobile || '9999999999').replace(/\D/g, '').slice(-10) || '9999999999';
-
-    const phonePePayload = {
-      merchantId: creds.merchantId,
-      merchantTransactionId,
-      merchantUserId: String(prep.authenticatedUser.uid || 'LEAFYUSER').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36),
-      amount: prep.amountInPaise,
-      redirectUrl: `${baseUrl}/api/payment/phonepe/return?txnid=${encodeURIComponent(prep.transactionId)}`,
-      redirectMode: 'REDIRECT',
-      callbackUrl: `${baseUrl}/api/payment/phonepe/webhook`,
-      mobileNumber: cleanPhone,
-      paymentInstrument: { type: 'PAY_PAGE' },
-    };
-
-    const base64Payload = Buffer.from(JSON.stringify(phonePePayload)).toString('base64');
-    const xVerify = `${crypto.createHash('sha256').update(`${base64Payload}/pg/v1/pay${creds.saltKey}`).digest('hex')}###${creds.saltIndex}`;
-
-    const ppResp = await fetch(`${creds.apiBaseUrl}/pg/v1/pay`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-VERIFY': xVerify,
-      },
-      body: JSON.stringify({ request: base64Payload }),
-    });
-
-    const ppData: any = await ppResp.json().catch(() => ({}));
-    const redirectUrl = ppData?.data?.instrumentResponse?.redirectInfo?.url;
-    if (!ppResp.ok || !ppData?.success || !redirectUrl) {
-      console.error('[PhonePe API] Create order failed:', ppResp.status, ppData);
-      return res.status(ppResp.status || 500).json({
+    const isMobileSdk = String(req.body?.platform || '').toLowerCase() === 'mobile';
+    if (isMobileSdk && !creds.merchantId) {
+      return res.status(400).json({
         success: false,
-        error: ppData?.message || `PhonePe order creation failed (${ppResp.status})`,
+        error: 'PhonePe Merchant ID is not configured on the server (PHONEPE_MERCHANT_ID) for Mobile SDK.',
       });
+    }
+
+    const merchantOrderId = prep.transactionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 63);
+    const flowId = String(prep.authenticatedUser.uid || merchantOrderId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 36) || 'LEAFYFLOW';
+    const { accessToken, tokenType } = await getPhonePeV2AccessToken(creds);
+    const authHeader = `${tokenType} ${accessToken}`;
+
+    let redirectUrl = '';
+    let phonePeOrderId = '';
+    let sdkOrderToken = '';
+
+    if (isMobileSdk) {
+      const sdkPayload = {
+        merchantOrderId,
+        amount: prep.amountInPaise,
+        expireAfter: 1200,
+        paymentFlow: {
+          type: 'PG_CHECKOUT',
+        },
+      };
+
+      const ppResp = await fetch(`${creds.apiBaseUrl}/checkout/v2/sdk/order`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': authHeader,
+        },
+        body: JSON.stringify(sdkPayload),
+      });
+
+      const ppData: any = await ppResp.json().catch(() => ({}));
+      phonePeOrderId = String(ppData?.orderId || '').trim();
+      sdkOrderToken = String(ppData?.token || '').trim();
+      if (!ppResp.ok || !phonePeOrderId || !sdkOrderToken) {
+        console.error('[PhonePe V2 SDK Order] Create failed:', ppResp.status, ppData);
+        return res.status(ppResp.status || 500).json({
+          success: false,
+          error: ppData?.message || ppData?.code || `PhonePe SDK order creation failed (${ppResp.status})`,
+        });
+      }
+    } else {
+      const webPayload = {
+        merchantOrderId,
+        amount: prep.amountInPaise,
+        expireAfter: 1200,
+        paymentFlow: {
+          type: 'PG_CHECKOUT',
+          message: 'LeafyMart Order Payment',
+          merchantUrls: {
+            redirectUrl: `${baseUrl}/api/payment/phonepe/return?txnid=${encodeURIComponent(prep.transactionId)}`,
+          },
+        },
+      };
+
+      const ppResp = await fetch(`${creds.apiBaseUrl}/checkout/v2/pay`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': authHeader,
+        },
+        body: JSON.stringify(webPayload),
+      });
+
+      const ppData: any = await ppResp.json().catch(() => ({}));
+      phonePeOrderId = String(ppData?.orderId || '').trim();
+      redirectUrl = String(ppData?.redirectUrl || '').trim();
+      if (!ppResp.ok || !redirectUrl) {
+        console.error('[PhonePe V2 Web Pay] Create failed:', ppResp.status, ppData);
+        return res.status(ppResp.status || 500).json({
+          success: false,
+          error: ppData?.message || ppData?.code || `PhonePe order creation failed (${ppResp.status})`,
+        });
+      }
     }
 
     const tx = {
       id: prep.transactionId,
       txnid: prep.transactionId,
       orderId: prep.transactionId,
-      merchantTransactionId,
+      merchantOrderId,
+      merchantTransactionId: merchantOrderId,
+      phonePeOrderId,
       orderPayload: orderData,
       salesPlatform: prep.salesPlatform,
       amount: prep.finalAmount,
@@ -5870,12 +6108,12 @@ app.post("/api/payment/phonepe/create-order", async (req: any, res: any) => {
       logs: [{
         timestamp: new Date().toISOString(),
         action: 'INITIATED',
-        details: `PhonePe ${creds.environment} pay page created. MerchantTxnId: ${merchantTransactionId}`,
+        details: `PhonePe V2 ${creds.environment} ${isMobileSdk ? 'mobile SDK' : 'web pay page'} initialized. MerchantOrderId: ${merchantOrderId}, PhonePeOrderId: ${phonePeOrderId}`,
       }],
       statusHistory: [{
         status: 'PAYMENT_CREATED',
         timestamp: new Date().toISOString(),
-        note: `Order initialized for PhonePe (${creds.environment})`,
+        note: `Order initialized for PhonePe V2 (${creds.environment})`,
       }],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -5890,13 +6128,25 @@ app.post("/api/payment/phonepe/create-order", async (req: any, res: any) => {
     return res.json({
       success: true,
       txnid: prep.transactionId,
-      merchantTransactionId,
-      redirectUrl,
+      merchantOrderId,
+      merchantTransactionId: merchantOrderId,
+      orderId: phonePeOrderId,
+      merchantId: creds.merchantId,
+      environment: creds.environment,
+      ...(isMobileSdk
+        ? {
+            token: sdkOrderToken,
+            flowId,
+            appSchema: 'leafymart',
+          }
+        : {
+            redirectUrl,
+          }),
       amount: prep.amountInPaise,
       currency: 'INR',
     });
   } catch (err: any) {
-    console.error('[PhonePe Create Order Error]:', err);
+    console.error('[PhonePe V2 Create Order Error]:', err);
     return res.status(err.statusCode || 500).json({ success: false, error: err.message || 'Failed to create PhonePe payment request' });
   }
 });
@@ -5905,11 +6155,17 @@ app.post("/api/payment/phonepe/verify", async (req: any, res: any) => {
   try {
     const authenticatedUser = await getAuthenticatedUser(req);
     if (!authenticatedUser) return res.status(401).json({ success: false, error: 'Authenticated customer required' });
-    const transactionId = String(req.body?.transactionId || req.body?.merchantTransactionId || '').trim();
+    const transactionId = String(req.body?.transactionId || req.body?.merchantOrderId || req.body?.merchantTransactionId || '').trim();
     if (!transactionId) return res.status(400).json({ success: false, error: 'Missing transactionId' });
 
     const payments = await getCollectionDocs('payments');
-    const tx = payments.find((p: any) => p.id === transactionId || p.txnid === transactionId || p.merchantTransactionId === transactionId);
+    const tx = payments.find(
+      (p: any) =>
+        p.id === transactionId ||
+        p.txnid === transactionId ||
+        p.merchantOrderId === transactionId ||
+        p.merchantTransactionId === transactionId
+    );
     if (!tx) return res.status(404).json({ success: false, error: 'Payment transaction not found' });
     if (tx.orderPayload?.customerId && tx.orderPayload.customerId !== authenticatedUser.uid && tx.customerId !== authenticatedUser.uid) {
       return res.status(403).json({ success: false, error: 'Payment does not belong to customer' });
@@ -5923,46 +6179,58 @@ app.post("/api/payment/phonepe/verify", async (req: any, res: any) => {
     }
 
     const creds = await getPhonePeCredentials();
-    if (!creds.merchantId || !creds.saltKey) {
-      return res.status(500).json({ success: false, error: 'PhonePe credentials missing on server' });
+    if (!creds.clientId || !creds.clientSecret) {
+      return res.status(500).json({ success: false, error: 'PhonePe V2 credentials missing on server' });
     }
 
-    const mTxnId = String(tx.merchantTransactionId || tx.id);
-    const statusPath = `/pg/v1/status/${creds.merchantId}/${mTxnId}`;
-    const xVerify = `${crypto.createHash('sha256').update(`${statusPath}${creds.saltKey}`).digest('hex')}###${creds.saltIndex}`;
+    const { accessToken, tokenType } = await getPhonePeV2AccessToken(creds);
+    const merchantOrderId = String(tx.merchantOrderId || tx.merchantTransactionId || tx.id);
 
-    const ppResp = await fetch(`${creds.apiBaseUrl}${statusPath}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-VERIFY': xVerify,
-        'X-MERCHANT-ID': creds.merchantId,
-      },
-    });
+    const ppResp = await fetch(
+      `${creds.apiBaseUrl}/checkout/v2/order/${encodeURIComponent(merchantOrderId)}/status?details=false`,
+      {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `${tokenType} ${accessToken}`,
+        },
+      }
+    );
     const ppData: any = await ppResp.json().catch(() => ({}));
-    const code = String(ppData?.code || '').toUpperCase();
-    const verifiedPaise = Number(ppData?.data?.amount || 0);
+    if (!ppResp.ok) {
+      console.error('[PhonePe V2 Status] Verification failed:', ppResp.status, ppData);
+      return res.status(502).json({
+        success: false,
+        status: 'Failed',
+        error: ppData?.message || `PhonePe order status check failed (${ppResp.status})`,
+      });
+    }
 
-    if (code === 'PAYMENT_SUCCESS') {
+    const state = String(ppData?.state || '').toUpperCase();
+    const verifiedPaise = Number(ppData?.amount || 0);
+    const firstAttempt = Array.isArray(ppData?.paymentDetails) && ppData.paymentDetails.length > 0 ? ppData.paymentDetails[0] : null;
+    const errorCode = String(firstAttempt?.errorCode || ppData?.errorCode || '').toUpperCase();
+
+    if (state === 'COMPLETED') {
       if (verifiedPaise > 0 && Math.abs(verifiedPaise - Number(tx.amountPaise || 0)) > 5) {
         return res.status(400).json({ success: false, status: 'Failed', error: 'Verified PhonePe amount mismatch' });
       }
       tx.status = 'PAYMENT_SUCCESS';
-      tx.transactionReference = String(ppData?.data?.transactionId || mTxnId);
+      tx.transactionReference = String(firstAttempt?.transactionId || ppData?.orderId || merchantOrderId);
       tx.updatedAt = new Date().toISOString();
       await saveCollectionDoc('payments', tx);
       await finalizeSuccessfulPayment(tx);
       return res.json({ success: true, status: 'Success', transactionId: tx.id });
     }
 
-    if (code === 'PAYMENT_PENDING' || code === 'INTERNAL_SERVER_ERROR') {
+    if (state === 'PENDING') {
       tx.status = 'PAYMENT_PENDING';
       tx.updatedAt = new Date().toISOString();
       await saveCollectionDoc('payments', tx);
       return res.json({ success: false, status: 'Pending', transactionId: tx.id });
     }
 
-    const isCancelled = code === 'PAYMENT_CANCELLED' || code === 'USER_CANCELLED';
+    const isCancelled = errorCode.includes('CANCEL');
     tx.status = isCancelled ? 'PAYMENT_CANCELLED' : 'PAYMENT_FAILED';
     tx.updatedAt = new Date().toISOString();
     await saveCollectionDoc('payments', tx);
@@ -5970,7 +6238,7 @@ app.post("/api/payment/phonepe/verify", async (req: any, res: any) => {
       tx,
       String(authenticatedUser.uid),
       isCancelled ? 'cancelled' : 'failed',
-      `PhonePe status: ${code || 'FAILED'}`
+      `PhonePe V2 status: ${state || 'FAILED'}${errorCode ? ` (${errorCode})` : ''}`
     );
     return res.json({ success: false, status: isCancelled ? 'Cancelled' : 'Failed', transactionId: tx.id });
   } catch (err: any) {
@@ -6006,38 +6274,57 @@ app.post("/api/payment/phonepe/outcome", async (req: any, res: any) => {
 app.post("/api/payment/phonepe/webhook", async (req: any, res: any) => {
   try {
     const creds = await getPhonePeCredentials();
-    const xVerifyHeader = String(req.headers['x-verify'] || '');
-    const base64Response = String(req.body?.response || '');
-    if (!creds.saltKey || !xVerifyHeader || !base64Response) {
-      return res.status(400).json({ error: 'Missing PhonePe webhook signature or payload' });
+    const authHeader = String(req.headers['authorization'] || '').trim().toLowerCase();
+    if (!creds.webhookUsername || !creds.webhookPassword || !authHeader) {
+      return res.status(400).json({ error: 'Missing PhonePe V2 webhook authorization or server webhook credentials' });
     }
 
-    const expectedXVerify = `${crypto.createHash('sha256').update(`${base64Response}${creds.saltKey}`).digest('hex')}###${creds.saltIndex}`;
-    if (xVerifyHeader !== expectedXVerify) {
-      return res.status(401).json({ error: 'Invalid PhonePe webhook X-VERIFY signature' });
+    const expectedHash = crypto
+      .createHash('sha256')
+      .update(`${creds.webhookUsername}:${creds.webhookPassword}`)
+      .digest('hex')
+      .toLowerCase();
+    const incomingBuf = Buffer.from(authHeader, 'utf8');
+    const expectedBuf = Buffer.from(expectedHash, 'utf8');
+    if (incomingBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(incomingBuf, expectedBuf)) {
+      return res.status(401).json({ error: 'Invalid PhonePe V2 webhook Authorization hash' });
     }
 
-    const decoded = JSON.parse(Buffer.from(base64Response, 'base64').toString('utf8'));
-    const mTxnId = String(decoded?.data?.merchantTransactionId || '').trim();
-    if (!mTxnId) return res.status(200).json({ status: 'ignored' });
+    const event = String(req.body?.event || '').toLowerCase();
+    const payload = req.body?.payload || {};
+    const merchantOrderId = String(payload?.merchantOrderId || '').trim();
+    if (!merchantOrderId) return res.status(200).json({ status: 'ignored' });
 
     const payments = await getCollectionDocs('payments');
-    const tx = payments.find((p: any) => p.merchantTransactionId === mTxnId || p.id === mTxnId || p.txnid === mTxnId);
+    const tx = payments.find(
+      (p: any) =>
+        p.merchantOrderId === merchantOrderId ||
+        p.merchantTransactionId === merchantOrderId ||
+        p.id === merchantOrderId ||
+        p.txnid === merchantOrderId
+    );
     if (!tx || String(tx.epaymentProvider || tx.paymentGateway || '').toLowerCase() !== 'phonepe') {
       return res.status(200).json({ status: 'ignored' });
     }
 
-    const code = String(decoded?.code || '').toUpperCase();
-    if (code === 'PAYMENT_SUCCESS') {
+    const state = String(payload?.state || '').toUpperCase();
+    const firstAttempt = Array.isArray(payload?.paymentDetails) && payload.paymentDetails.length > 0 ? payload.paymentDetails[0] : null;
+    if (event === 'checkout.order.completed' || state === 'COMPLETED') {
       if (tx.status !== 'Paid' && tx.status !== 'PAYMENT_SUCCESS' && tx.status !== 'Success') {
         tx.status = 'PAYMENT_SUCCESS';
-        tx.transactionReference = String(decoded?.data?.transactionId || mTxnId);
+        tx.transactionReference = String(firstAttempt?.transactionId || payload?.transactionId || payload?.orderId || merchantOrderId);
         tx.updatedAt = new Date().toISOString();
         await saveCollectionDoc('payments', tx);
         await finalizeSuccessfulPayment(tx);
       }
-    } else if (tx.status !== 'Paid' && tx.status !== 'PAYMENT_SUCCESS' && tx.status !== 'Success') {
-      const isCancelled = code === 'PAYMENT_CANCELLED' || code === 'USER_CANCELLED';
+    } else if (
+      (event === 'checkout.order.failed' || state === 'FAILED') &&
+      tx.status !== 'Paid' &&
+      tx.status !== 'PAYMENT_SUCCESS' &&
+      tx.status !== 'Success'
+    ) {
+      const errorCode = String(firstAttempt?.errorCode || payload?.errorCode || '').toUpperCase();
+      const isCancelled = errorCode.includes('CANCEL');
       tx.status = isCancelled ? 'PAYMENT_CANCELLED' : 'PAYMENT_FAILED';
       tx.updatedAt = new Date().toISOString();
       await saveCollectionDoc('payments', tx);
@@ -6045,7 +6332,7 @@ app.post("/api/payment/phonepe/webhook", async (req: any, res: any) => {
         tx,
         String(tx.orderPayload?.customerId || tx.customerId || ''),
         isCancelled ? 'cancelled' : 'failed',
-        `PhonePe webhook: ${code}`
+        `PhonePe V2 webhook: ${event || state}`
       );
     }
     return res.status(200).json({ status: 'ok' });

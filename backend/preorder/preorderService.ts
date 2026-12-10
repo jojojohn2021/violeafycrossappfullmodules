@@ -1517,20 +1517,38 @@ export function createPreorderService(deps: PreorderServiceDeps) {
         const hookRes = await deps.onSalesOrderCreated(txOutcome.salesOrder);
         if (hookRes && hookRes.invoiceId) {
           const nowIso = getNow().toISOString();
+          const generatedSalesInvoiceId = String(hookRes.invoiceId);
           txOutcome.bookingRecord = {
             ...txOutcome.bookingRecord,
-            salesInvoiceId: String(hookRes.invoiceId),
+            salesInvoiceId: generatedSalesInvoiceId,
             conversionStatus: 'converted' as PreorderConversionStatus,
             conversionErrorCode: null,
             updatedAt: nowIso,
           };
+          txOutcome.salesOrder = {
+            ...txOutcome.salesOrder,
+            invoiceId: generatedSalesInvoiceId,
+            deliveryStatus: 'Processing',
+            updatedAt: nowIso,
+          };
+          const convertedSalesOrderRef = adminDb
+            .collection(COLLECTIONS.SALES_ORDERS)
+            .doc(String(txOutcome.salesOrderId));
           await adminDb.runTransaction(async (tx: any) => {
             tx.set(
               preorderRef,
               {
-                salesInvoiceId: String(hookRes.invoiceId),
+                salesInvoiceId: generatedSalesInvoiceId,
                 conversionStatus: 'converted' as PreorderConversionStatus,
                 conversionErrorCode: null,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+            tx.set(
+              convertedSalesOrderRef,
+              {
+                deliveryStatus: 'Processing',
                 updatedAt: nowIso,
               },
               { merge: true }

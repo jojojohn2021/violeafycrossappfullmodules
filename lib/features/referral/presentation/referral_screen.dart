@@ -8,9 +8,14 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../models/models.dart';
 import '../../../providers/app_providers.dart';
+import '../domain/device_contacts_service.dart';
+import '../domain/lead_contact_utils.dart';
 
 class ReferralScreen extends ConsumerStatefulWidget {
-  const ReferralScreen({super.key});
+  /// Optional override for loading device contacts (used in automated widget tests).
+  final Future<DeviceContactsResult> Function()? contactsLoader;
+
+  const ReferralScreen({super.key, this.contactsLoader});
 
   @override
   ConsumerState<ReferralScreen> createState() => _ReferralScreenState();
@@ -21,6 +26,7 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _email = TextEditingController();
+  final _countryCode = TextEditingController(text: '+91');
   final _phone = TextEditingController();
   final _pincode = TextEditingController();
   final _search = TextEditingController();
@@ -29,6 +35,13 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
   String _filter = 'All';
   bool _showForm = false;
   bool _saving = false;
+
+  // Device contacts state (runtime memory only; never uploaded to backend)
+  List<DeviceContact> _deviceContacts = const [];
+  bool _contactsLoaded = false;
+  bool _loadingContacts = false;
+  bool _showNameSuggestions = false;
+  bool _showPhoneSuggestions = false;
 
   static const _statuses = ['New', 'Qualified', 'Unqualified'];
   static const _sources = ['Amazon', 'Flipkart', 'Meesho', 'VAMJO', 'WhatsApp', 'Counter Sale'];
@@ -42,7 +55,7 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
   @override
   void dispose() {
     _tabController.dispose();
-    for (final controller in [_name, _email, _phone, _pincode, _search]) {
+    for (final controller in [_name, _email, _countryCode, _phone, _pincode, _search]) {
       controller.dispose();
     }
     super.dispose();
@@ -107,12 +120,20 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
     );
   }
 
+  firebase_auth.User? get _currentFirebaseUser {
+    try {
+      return firebase_auth.FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // --- TAB 1: COMMISSIONS & REFERRAL INFO ---
   Widget _buildCommissionsTab(
     AsyncValue<ReferralInfo?> referralInfoAsync,
     AsyncValue<List<CommissionHistoryItem>> commissionHistoryAsync,
   ) {
-    final currentUser = firebase_auth.FirebaseAuth.instance.currentUser;
+    final currentUser = _currentFirebaseUser;
     final customer = ref.watch(currentUserCustomerProvider).value;
 
     return RefreshIndicator(
@@ -656,22 +677,365 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
     ]),
   );
 
-  Widget _form() => Container(
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.border)),
-    child: Form(
-      key: _formKey,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Capture a lead', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textPrimary)),
-        const SizedBox(height: 14),
-        _field(_name, 'Contact name or address', Icons.person_outline),
-        Row(children: [Expanded(child: _field(_phone, 'WhatsApp mobile', Icons.phone_outlined, keyboardType: TextInputType.phone)), const SizedBox(width: 10), Expanded(child: _field(_email, 'Email (optional)', Icons.email_outlined, required: false, keyboardType: TextInputType.emailAddress))]),
-        Row(children: [Expanded(child: _field(_pincode, 'Pincode (optional)', Icons.location_on_outlined, required: false, keyboardType: TextInputType.number)), const SizedBox(width: 10), Expanded(child: DropdownButtonFormField<String>(initialValue: _source, decoration: const InputDecoration(labelText: 'Source', prefixIcon: Icon(Icons.campaign_outlined)), items: _sources.map((source) => DropdownMenuItem(value: source, child: Text(source))).toList(), onChanged: (value) => setState(() => _source = value ?? _source)))]),
-        const SizedBox(height: 12),
-        SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: _saving ? null : _createLead, icon: const Icon(Icons.add), label: Text(_saving ? 'Saving...' : 'Save lead'))),
-      ]),
-    ),
-  );
+  Future<void> _onContactsButtonPressed({required bool forPhoneField}) async {
+    if (_loadingContacts) return;
+
+    // On mobile, if contacts are already loaded in runtime memory, toggle the inline searchable list.
+    if (_contactsLoaded && _deviceContacts.isNotEmpty) {
+      setState(() {
+        if (forPhoneField) {
+          _showPhoneSuggestions = !_showPhoneSuggestions;
+          _showNameSuggestions = false;
+        } else {
+          _showNameSuggestions = !_showNameSuggestions;
+          _showPhoneSuggestions = false;
+        }
+      });
+      return;
+    }
+
+    setState(() => _loadingContacts = true);
+    final loader = widget.contactsLoader ?? fetchDeviceContacts;
+    final result = await loader();
+    if (!mounted) return;
+    setState(() => _loadingContacts = false);
+
+    if (result.status == DeviceContactsStatus.cancelled) {
+      return;
+    }
+    if (result.status != DeviceContactsStatus.ok) {
+      _message(result.message ?? 'Contact access unavailable. You can enter the details manually.');
+      return;
+    }
+
+    if (result.contacts.isEmpty) {
+      _message('No phone contacts found. You can enter the details manually.');
+      return;
+    }
+
+    // Web Contact Picker API returns a single user-picked contact directly.
+    if (result.isSingleSelection) {
+      await _applySelectedContact(result.contacts.first);
+      return;
+    }
+
+    // Android / iOS native contacts loaded into runtime memory for instant search.
+    setState(() {
+      _deviceContacts = result.contacts;
+      _contactsLoaded = true;
+      _showNameSuggestions = !forPhoneField;
+      _showPhoneSuggestions = forPhoneField;
+    });
+  }
+
+  Future<void> _applySelectedContact(
+    DeviceContact contact, {
+    String? preferredPhone,
+  }) async {
+    String? chosenPhone = preferredPhone;
+    if (chosenPhone == null) {
+      if (contact.phoneNumbers.length == 1) {
+        chosenPhone = contact.phoneNumbers.first;
+      } else if (contact.phoneNumbers.length > 1) {
+        chosenPhone = await _showMultipleNumbersDialog(contact);
+        if (!mounted || chosenPhone == null) return;
+      }
+    }
+
+    setState(() {
+      if (contact.hasName) {
+        _name.text = contact.name.trim();
+      }
+      if (chosenPhone != null && chosenPhone.trim().isNotEmpty) {
+        final parsed = splitPhoneCountryCode(
+          chosenPhone,
+          defaultCountryCode: _countryCode.text,
+        );
+        _countryCode.text = parsed.countryCode;
+        _phone.text = parsed.localNumber;
+      }
+      _showNameSuggestions = false;
+      _showPhoneSuggestions = false;
+    });
+
+    if (!contact.hasPhones) {
+      _message('Selected contact has no mobile number. Please enter WhatsApp mobile manually.');
+    }
+  }
+
+  Future<String?> _showMultipleNumbersDialog(DeviceContact contact) {
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Select mobile number for ${contact.displayName}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: contact.phoneNumbers
+                .map(
+                  (numStr) => ListTile(
+                    key: ValueKey('contact_number_option_$numStr'),
+                    leading: const Icon(Icons.phone_outlined, color: AppColors.primaryGreen),
+                    title: Text(numStr, style: const TextStyle(fontWeight: FontWeight.w500)),
+                    onTap: () => Navigator.of(ctx).pop(numStr),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContactsButton({required bool forPhoneField, required Key buttonKey}) {
+    return SizedBox(
+      height: 48,
+      child: FilledButton.icon(
+        key: buttonKey,
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.primaryGreen,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        onPressed: _loadingContacts ? null : () => _onContactsButtonPressed(forPhoneField: forPhoneField),
+        icon: _loadingContacts
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              )
+            : const Icon(Icons.contacts_outlined, size: 17),
+        label: const Text('Contacts', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _buildContactSuggestionsCard({
+    required List<ContactSearchMatch> matches,
+    required bool byPhone,
+  }) {
+    return Container(
+      key: ValueKey(byPhone ? 'phone_contact_suggestions' : 'name_contact_suggestions'),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14000000), blurRadius: 8, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Text(
+              'Phone contacts',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+            ),
+          ),
+          if (matches.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Text(
+                'No matching contacts found.',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+            )
+          else
+            ...matches.map((match) {
+              final subtitle = match.primaryPhone ?? 'No mobile number';
+              final extraCount = match.contact.phoneNumbers.length > 1 && !byPhone
+                  ? ' (+${match.contact.phoneNumbers.length - 1})'
+                  : '';
+              return InkWell(
+                onTap: () => _applySelectedContact(
+                  match.contact,
+                  preferredPhone: byPhone ? match.primaryPhone : null,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          match.contact.displayName,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$subtitle$extraCount',
+                        style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          const Divider(height: 1, color: AppColors.border),
+          InkWell(
+            onTap: () => setState(() {
+              _showNameSuggestions = false;
+              _showPhoneSuggestions = false;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Text(
+                byPhone ? 'Use manually entered number' : 'Use manually entered name',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primaryGreen),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _form() {
+    final nameMatches = _showNameSuggestions && _contactsLoaded
+        ? filterDeviceContacts(_deviceContacts, _name.text, byPhone: false)
+        : const <ContactSearchMatch>[];
+    final phoneMatches = _showPhoneSuggestions && _contactsLoaded
+        ? filterDeviceContacts(_deviceContacts, _phone.text, byPhone: true)
+        : const <ContactSearchMatch>[];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.border)),
+      child: Form(
+        key: _formKey,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Capture a lead', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textPrimary)),
+          const SizedBox(height: 14),
+          // 1. Contact Name / Address + Contacts picker & search
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('lead_name_field'),
+                    controller: _name,
+                    onChanged: (_) {
+                      if (_contactsLoaded) {
+                        setState(() {
+                          _showNameSuggestions = true;
+                          _showPhoneSuggestions = false;
+                        });
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Contact name or address *',
+                      hintText: 'Search contact or enter new name',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty ? 'Required' : null,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _buildContactsButton(
+                  forPhoneField: false,
+                  buttonKey: const ValueKey('lead_name_contacts_btn'),
+                ),
+              ],
+            ),
+          ),
+          if (_showNameSuggestions && _contactsLoaded)
+            _buildContactSuggestionsCard(matches: nameMatches, byPhone: false),
+          // 2. WhatsApp Mobile Number (Country Code + Number + Contacts picker & search)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 72,
+                  child: TextFormField(
+                    key: const ValueKey('lead_country_code_field'),
+                    controller: _countryCode,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[+0-9]')),
+                      LengthLimitingTextInputFormatter(5),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Code',
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('lead_phone_field'),
+                    controller: _phone,
+                    keyboardType: TextInputType.phone,
+                    onChanged: (_) {
+                      if (_contactsLoaded) {
+                        setState(() {
+                          _showPhoneSuggestions = true;
+                          _showNameSuggestions = false;
+                        });
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'WhatsApp mobile *',
+                      hintText: 'Search or enter mobile number',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty ? 'Required' : null,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _buildContactsButton(
+                  forPhoneField: true,
+                  buttonKey: const ValueKey('lead_phone_contacts_btn'),
+                ),
+              ],
+            ),
+          ),
+          if (_showPhoneSuggestions && _contactsLoaded)
+            _buildContactSuggestionsCard(matches: phoneMatches, byPhone: true),
+          // 3. Email (optional)
+          _field(_email, 'Email (optional)', Icons.email_outlined, required: false, keyboardType: TextInputType.emailAddress),
+          // 4. Pincode & Source
+          Row(children: [
+            Expanded(child: _field(_pincode, 'Pincode (optional)', Icons.location_on_outlined, required: false, keyboardType: TextInputType.number)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _source,
+                decoration: const InputDecoration(labelText: 'Source', prefixIcon: Icon(Icons.campaign_outlined)),
+                items: _sources.map((source) => DropdownMenuItem(value: source, child: Text(source))).toList(),
+                onChanged: (value) => setState(() => _source = value ?? _source),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _saving ? null : _createLead,
+              icon: const Icon(Icons.add),
+              label: Text(_saving ? 'Saving...' : 'Save lead'),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 
   Widget _field(TextEditingController controller, String label, IconData icon, {bool required = true, TextInputType? keyboardType}) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
@@ -724,11 +1088,22 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
 
   Future<void> _createLead() async {
     if (!_formKey.currentState!.validate()) return;
-    final digits = _phone.text.replaceAll(RegExp(r'\D'), '');
-    final phone = digits.length > 10 ? digits.substring(digits.length - 10) : digits;
-    if (phone.length != 10) return _message('Validation Error: WhatsApp Mobile Phone is mandatory and must be exactly 10 digits.');
+    final normalized = normalizeLeadMobileForSave(
+      countryCode: _countryCode.text,
+      rawNumber: _phone.text,
+    );
+    if (!normalized.isValid) {
+      return _message(normalized.error ?? 'Validation Error: Enter a valid WhatsApp mobile number.');
+    }
+    final phone = normalized.storagePhone;
     final current = ref.read(leadsProvider).value ?? [];
-    if (current.any((lead) => lead.phone.replaceAll(RegExp(r'\D'), '') == phone)) return _message('Mobile number is already reserved. Duplicate number is not allowed.');
+    if (current.any((lead) => isDuplicateLeadPhone(
+          existingLeadPhone: lead.phone,
+          candidateStoragePhone: phone,
+          candidateNormalizedE164: normalized.normalizedE164,
+        ))) {
+      return _message('Mobile number is already reserved. Duplicate number is not allowed.');
+    }
     setState(() => _saving = true);
     final value = 10000.0;
     final score = ((value / 500) + (_source == 'Amazon' || _source == 'Flipkart' ? 25 : 15) + (DateTime.now().millisecond % 21)).clamp(0, 100).toDouble();
@@ -792,7 +1167,17 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
     }
   }
 
-  void _clearForm() { for (final controller in [_name, _email, _phone, _pincode]) { controller.clear(); } setState(() => _showForm = false); }
+  void _clearForm() {
+    for (final controller in [_name, _email, _phone, _pincode]) {
+      controller.clear();
+    }
+    _countryCode.text = '+91';
+    setState(() {
+      _showForm = false;
+      _showNameSuggestions = false;
+      _showPhoneSuggestions = false;
+    });
+  }
   void _message(String message) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
