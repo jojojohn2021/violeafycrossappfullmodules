@@ -2243,20 +2243,15 @@ class CommissionSummary {
   }
 
   factory CommissionSummary.fromJson(Map<String, dynamic> json) {
-    final earned = _numToDouble(json['commissionEarned'] ?? json['earned'] ?? json['confirmed']);
-    final pay = _numToDouble(json['commissionPayable'] ?? json['payable']);
-    final p = _numToDouble(json['commissionPaid'] ?? json['paid']);
-    final pend = _numToDouble(json['pending']);
-    final conf = _numToDouble(json['confirmed']);
-
-    final effectivePending = pend > 0 ? pend : (pay > 0 ? pay : earned);
-    final effectiveConfirmed = conf > 0 ? conf : (earned > 0 ? earned : effectivePending);
-    final effectivePayable = pay > 0 ? pay : (pend > 0 ? pend : earned);
+    final pend = _numToDouble(json['pending'] ?? json['commissionPending']);
+    final conf = _numToDouble(json['confirmed'] ?? json['commissionConfirmed']);
+    final pay = _numToDouble(json['payable'] ?? json['commissionPayable']);
+    final p = _numToDouble(json['paid'] ?? json['commissionPaid']);
 
     return CommissionSummary(
-      pending: effectivePending,
-      confirmed: effectiveConfirmed,
-      payable: effectivePayable,
+      pending: pend,
+      confirmed: conf,
+      payable: pay,
       paid: p,
     );
   }

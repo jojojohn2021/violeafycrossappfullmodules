@@ -3073,49 +3073,89 @@ async function refundOrderCommissionsAuthoritative(tx: any, refundAmount: number
 }
 
 async function getCustomerEarningsPayload(customer: any): Promise<Record<string, any>> {
-  if (!customer) return { commissionEarned: 0, pending: 0, confirmed: 0, commissionPayable: 0, commissionPaid: 0 };
+  if (!customer) {
+    return {
+      commissionEarned: 0,
+      pending: 0,
+      confirmed: 0,
+      payable: 0,
+      commissionPayable: 0,
+      paid: 0,
+      commissionPaid: 0,
+    };
+  }
 
-  let pending = Number(customer?.commissionPending) || 0;
-  const paid = Number(customer?.commissionPaid) || 0;
+  let pending = 0;
+  let confirmed = 0;
+  let payable = 0;
+  let paid = 0;
 
-  let totalFromTxs = 0;
   try {
-    const partnerIds = Array.from(new Set([
-      customer.id,
-      customer.authUid,
-      customer.mobileNumber,
-      customer.mobile,
-      customer.phone,
-      customer.customerId
-    ].filter(Boolean)));
+    const plusCode =
+      customer.mobileNumberpluscode ||
+      formatMobileNumberPlusCode(
+        customer.mobileCountrycode || customer.countrymobilecode || '+91',
+        customer.mobileNumber || customer.phone || ''
+      );
+    const partnerDocIds = new Set(
+      [
+        customer.id,
+        customer.authUid,
+        customer.customerId,
+        customer.mobileNumber,
+        customer.mobile,
+        customer.phone,
+      ].filter(Boolean)
+    );
+    const partnerPlusCodes = new Set([plusCode, customer.mobileNumberpluscode].filter(Boolean));
 
-    if (partnerIds.length > 0) {
+    if (partnerDocIds.size > 0 || partnerPlusCodes.size > 0) {
       const snap = await adminDb.collection('commission_transactions').get();
-      totalFromTxs = roundCurrency(snap.docs.reduce((sum, doc) => {
-        const data = doc.data();
-        if (
-          partnerIds.includes(data.referrerCustomerId) ||
-          partnerIds.includes(data.referrerAuthUid) ||
-          partnerIds.includes(data.referrerMobileNumber) ||
-          partnerIds.includes(data.customerId)
-        ) {
-          const amt = Number(data.commissionAmount) || 0;
-          const rev = Number(data.reversedAmount) || 0;
-          return sum + Math.max(0, amt - rev);
-        }
-        return sum;
-      }, 0));
-    }
-  } catch (_) { }
+      for (const doc of snap.docs) {
+        const data: any = doc.data();
+        const isMatch =
+          partnerDocIds.has(data.referrerCustomerId) ||
+          partnerDocIds.has(data.referrerAuthUid) ||
+          partnerDocIds.has(data.customerId) ||
+          partnerDocIds.has(data.referrerMobileNumber) ||
+          partnerPlusCodes.has(data.referrerMobileNumber) ||
+          partnerPlusCodes.has(data.customerMobile);
+        if (!isMatch) continue;
 
-  const effectivePending = roundCurrency(Math.max(pending, totalFromTxs));
+        const status = String(data.status || 'Pending').trim().toLowerCase();
+        if (status === 'cancelled' || status === 'reversed') continue;
+
+        const amt = Number(data.commissionAmount) || 0;
+        const rev = Number(data.reversedAmount) || 0;
+        const net = Math.max(0, amt - rev);
+        if (net <= 0) continue;
+
+        if (status === 'paid' || status === 'settled' || status === 'completed') {
+          paid += net;
+        } else if (status === 'payable') {
+          payable += net;
+        } else if (status === 'confirmed' || status === 'approved') {
+          confirmed += net;
+        } else {
+          pending += net;
+        }
+      }
+    }
+  } catch (_) {}
+
+  pending = roundCurrency(pending);
+  confirmed = roundCurrency(confirmed);
+  payable = roundCurrency(payable);
+  paid = roundCurrency(paid);
 
   return {
-    commissionEarned: roundCurrency(effectivePending + paid),
-    pending: effectivePending,
-    confirmed: effectivePending,
-    commissionPayable: effectivePending,
-    commissionPaid: roundCurrency(paid)
+    commissionEarned: roundCurrency(pending + confirmed + payable + paid),
+    pending,
+    confirmed,
+    payable,
+    commissionPayable: payable,
+    paid,
+    commissionPaid: paid,
   };
 }
 
