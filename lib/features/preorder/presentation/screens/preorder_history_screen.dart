@@ -313,6 +313,10 @@ class _PreorderDetailScreenState extends ConsumerState<PreorderDetailScreen> {
               ? quote.checkoutId
               : 'BAL-${booking.preorderId}-${DateTime.now().millisecondsSinceEpoch}');
 
+      final activeProvider = PaymentGatewayManager.instance.activeProvider?.code ??
+          PaymentGatewayManager.instance.state.rawValue?.trim().toLowerCase() ??
+          '';
+
       final orderData = <String, dynamic>{
         ...serverOrderData,
         'id': orderId,
@@ -322,6 +326,8 @@ class _PreorderDetailScreenState extends ConsumerState<PreorderDetailScreen> {
         'customerEmail': customerEmail,
         'customerMobile': sanitizeMobileNumber(customerMobile),
         'customerCompany': '',
+        if (activeProvider.isNotEmpty) 'paymentMethod': activeProvider,
+        if (activeProvider.isNotEmpty) 'epaymentProvider': activeProvider,
         if (deliveryAddressJson != null) 'shippingAddress': deliveryAddressJson,
         if (deliveryAddressJson != null) 'deliveryAddress': deliveryAddressJson,
         'isPreorderBalancePayment': true,

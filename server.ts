@@ -3196,6 +3196,23 @@ async function finalizeSuccessfulPayment(tx: any): Promise<void> {
     delete cleanOrderPayload.preorderItems;
     delete cleanOrderPayload.preorderIds;
 
+    let resolvedPaymentMethod = String(
+      tx.epaymentProvider ||
+      cleanOrderPayload.epaymentProvider ||
+      tx.paymentMethod ||
+      tx.paymentGateway ||
+      cleanOrderPayload.paymentMethod ||
+      ''
+    ).trim();
+    if (!resolvedPaymentMethod || resolvedPaymentMethod.toUpperCase() === 'UPI') {
+      try {
+        const cfgSnap = await adminDb.collection('global').doc('config').get();
+        const cfgProvider = String(cfgSnap.data()?.epaymentprovider || '').trim().toLowerCase();
+        if (cfgProvider) resolvedPaymentMethod = cfgProvider;
+      } catch (_) {}
+    }
+    if (!resolvedPaymentMethod) resolvedPaymentMethod = 'razorpay';
+
     order = {
       ...cleanOrderPayload,
       ...(loginMobile ? { customerMobile: loginMobile } : {}),
@@ -3208,6 +3225,7 @@ async function finalizeSuccessfulPayment(tx: any): Promise<void> {
       gstByHsn: gstCalc ? gstCalc.hsnGstSummary : undefined,
       deliveryFee: gstCalc ? gstCalc.deliveryFee : deliveryFee,
       totalValue: regularGrandTotal,
+      paymentMethod: resolvedPaymentMethod,
       paymentStatus: 'Paid',
       orderStatus: 'Confirmed',
       deliveryStatus: 'Processing',
@@ -3322,6 +3340,14 @@ async function finalizeSuccessfulPayment(tx: any): Promise<void> {
       }
 
       if (resolvedPreorderIds.length > 0) {
+        const txPaymentMethod = String(
+          tx.epaymentProvider ||
+          tx.orderPayload?.epaymentProvider ||
+          tx.paymentMethod ||
+          tx.paymentGateway ||
+          tx.orderPayload?.paymentMethod ||
+          ''
+        ).trim();
         await preorderService.confirmPreorderPaymentsForCheckout({
           checkoutReference: String(tx.id || tx.orderId),
           paymentReference: String(tx.transactionReference || tx.razorpayPaymentId || tx.id),
@@ -3333,6 +3359,7 @@ async function finalizeSuccessfulPayment(tx: any): Promise<void> {
           preorderIds: resolvedPreorderIds,
           deliveryAddress: checkoutDeliveryAddress,
           invoiceId: generatedInvoiceId,
+          paymentMethod: txPaymentMethod || null,
           preorderItemOverrides: preparedOverrides,
         });
       }

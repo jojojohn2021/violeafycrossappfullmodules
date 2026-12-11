@@ -90,15 +90,15 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
           labelColor: AppColors.primaryGreen,
           unselectedLabelColor: AppColors.textSecondary,
           tabs: const [
-            Tab(icon: Icon(Icons.stars_outlined, size: 20), text: 'Commissions'),
             Tab(icon: Icon(Icons.people_alt_outlined, size: 20), text: 'Lead Pipeline'),
+            Tab(icon: Icon(Icons.stars_outlined, size: 20), text: 'Commissions'),
           ],
         ),
       ),
       floatingActionButton: AnimatedBuilder(
         animation: _tabController,
         builder: (context, child) {
-          if (_tabController.index != 1) return const SizedBox.shrink();
+          if (_tabController.index != 0) return const SizedBox.shrink();
           return FloatingActionButton.extended(
             onPressed: () => setState(() => _showForm = !_showForm),
             backgroundColor: AppColors.primaryGreen,
@@ -110,11 +110,11 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
       body: TabBarView(
         controller: _tabController,
         children: [
-          // Tab 1: Referral Info & 5-Level Commission Overview
-          _buildCommissionsTab(referralInfoAsync, commissionHistoryAsync),
-
-          // Tab 2: Existing Customer Lead Capture & Pipeline Tracking
+          // Tab 1 (Default): Existing Customer Lead Capture & Pipeline Tracking
           _buildLeadsTab(leadsAsync),
+
+          // Tab 2: Referral Info & 5-Level Commission Overview
+          _buildCommissionsTab(referralInfoAsync, commissionHistoryAsync),
         ],
       ),
     );

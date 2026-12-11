@@ -549,6 +549,13 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
       deliveryFee: effectiveDeliveryFee,
     );
 
+    final activeProvider = PaymentGatewayManager.instance.activeProvider?.code ??
+        PaymentGatewayManager.instance.state.rawValue?.trim().toLowerCase() ??
+        '';
+    final resolvedPaymentMethod = isCod
+        ? 'COD'
+        : (activeProvider.isNotEmpty ? activeProvider : 'razorpay');
+
     final orderData = {
       'id': orderId,
       'orderNumber': orderId,
@@ -568,7 +575,8 @@ class _OrderReviewScreenState extends ConsumerState<OrderReviewScreen> {
       'deliveryStatus': isCod ? 'Processing' : 'Pending Payment',
       'assignedTo': 'Logistics',
       'createdAt': DateTime.now().toIso8601String(),
-      'paymentMethod': isCod ? 'COD' : 'UPI',
+      'paymentMethod': resolvedPaymentMethod,
+      'epaymentProvider': resolvedPaymentMethod,
       'salesPlatform': kIsWeb ? 'webleafyearth' : 'mobleafyearth',
       'shippingAddress': widget.data.address.toJson(),
     };

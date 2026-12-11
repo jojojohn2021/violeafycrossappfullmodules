@@ -1137,6 +1137,7 @@ export function createPreorderService(deps: PreorderServiceDeps) {
     actorId?: string;
     actorRole?: 'system' | 'admin' | 'customer';
     note?: string;
+    paymentMethod?: string | null;
   }): Promise<{
     converted: boolean;
     idempotentReplay: boolean;
@@ -1153,6 +1154,14 @@ export function createPreorderService(deps: PreorderServiceDeps) {
 
     const preorderRef = adminDb.collection(COLLECTIONS.PREORDERS).doc(preorderId);
     const convIdemRef = adminDb.collection(COLLECTIONS.IDEMPOTENCY).doc(`conv__${preorderId}`);
+
+    let fallbackGlobalProvider = '';
+    if (!params.paymentMethod || !String(params.paymentMethod).trim()) {
+      try {
+        const globalCfgSnap = await adminDb.collection('global').doc('config').get();
+        fallbackGlobalProvider = String(globalCfgSnap.data()?.epaymentprovider || '').trim().toLowerCase();
+      } catch (_) {}
+    }
 
     let txOutcome: {
       converted: boolean;
@@ -1372,7 +1381,12 @@ export function createPreorderService(deps: PreorderServiceDeps) {
           discount: 0,
           totalValue: authoritativeTotal,
           grandTotal: authoritativeTotal,
-          paymentMethod: 'Razorpay',
+          paymentMethod: String(
+            params.paymentMethod ||
+            data.paymentMethod ||
+            fallbackGlobalProvider ||
+            'razorpay'
+          ).trim(),
           paymentStatus: 'Paid',
           orderStatus: 'Confirmed',
           deliveryStatus: 'PRE-ORDER',
@@ -1630,6 +1644,7 @@ export function createPreorderService(deps: PreorderServiceDeps) {
     preorderIds: string[];
     deliveryAddress?: unknown;
     shippingAddress?: unknown;
+    paymentMethod?: string | null;
     preorderItemOverrides?: Array<{
       preorderId?: string;
       productId?: string;
@@ -1831,6 +1846,7 @@ export function createPreorderService(deps: PreorderServiceDeps) {
             bookingStatus: 'confirmed' as PreorderBookingStatus,
             status: 'confirmed' as PreorderBookingStatus,
             paymentStatus: nextPaymentStatus,
+            ...(params.paymentMethod ? { paymentMethod: String(params.paymentMethod).trim() } : {}),
             paymentReference,
             lastPaymentReference: paymentReference,
             checkoutReference,
@@ -2016,6 +2032,7 @@ export function createPreorderService(deps: PreorderServiceDeps) {
             ? data.bookingStatus
             : 'confirmed') as PreorderBookingStatus,
           paymentStatus: nextPaymentStatus,
+          ...(params.paymentMethod ? { paymentMethod: String(params.paymentMethod).trim() } : {}),
           paymentReference: isBalancePayment
             ? data.paymentReference || paymentReference
             : paymentReference,
@@ -2133,6 +2150,7 @@ export function createPreorderService(deps: PreorderServiceDeps) {
         const convRes = await convertFullyPaidPreorderToSalesOrder({
           preorderId: booking.preorderId,
           actorId: userId || booking.userId,
+          paymentMethod: params.paymentMethod || null,
           actorRole: 'system',
         });
         finalBookings.push(convRes.booking);
@@ -2734,7 +2752,10 @@ export function createPreorderService(deps: PreorderServiceDeps) {
         totalPreorderBookingAdvance: authoritativeBalance,
         customerGrandTotalPayable: authoritativeBalance,
         totalValue: authoritativeBalance,
-        paymentMethod: 'Razorpay',
+        paymentMethod: (() => {
+          const m = String((activeDto as any).paymentMethod || '').trim();
+          return m || 'razorpay';
+        })(),
         paymentStatus: 'Pending',
         orderStatus: 'Pending',
         deliveryStatus: 'Pending',
