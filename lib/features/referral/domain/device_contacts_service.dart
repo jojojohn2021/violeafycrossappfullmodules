@@ -1,5 +1,5 @@
 import 'device_contacts_service_stub.dart'
-    if (dart.library.js_interop) 'device_contacts_service_web.dart'
+    if (dart.library.html) 'device_contacts_service_web.dart'
     if (dart.library.io) 'device_contacts_service_mobile.dart';
 import 'lead_contact_utils.dart';
 

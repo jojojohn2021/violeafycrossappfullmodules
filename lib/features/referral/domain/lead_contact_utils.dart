@@ -237,12 +237,20 @@ class ContactSearchMatch {
   });
 }
 
-/// Filters device contacts by contact name or by full/partial mobile digits.
+/// Returns true when a contact's display name is actually just a phone number (no letters).
+bool isPhoneLikeName(String name) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) return true;
+  return !RegExp(r'[A-Za-z\u00C0-\u024F\u0900-\u0D7F]').hasMatch(trimmed);
+}
+
+/// Filters device contacts strictly by contact name (when `byPhone == false`)
+/// or strictly by full/partial mobile digits (when `byPhone == true`).
 List<ContactSearchMatch> filterDeviceContacts(
   List<DeviceContact> contacts,
   String query, {
   required bool byPhone,
-  int limit = 6,
+  int limit = 200,
 }) {
   final trimmed = query.trim();
   final lowerQuery = trimmed.toLowerCase();
@@ -253,13 +261,17 @@ List<ContactSearchMatch> filterDeviceContacts(
     if (byPhone) {
       if (!contact.hasPhones) continue;
       if (trimmed.isEmpty) {
-        matches.add(ContactSearchMatch(contact: contact, primaryPhone: contact.phoneNumbers.first));
+        for (final phone in contact.phoneNumbers) {
+          matches.add(ContactSearchMatch(contact: contact, primaryPhone: phone));
+          if (matches.length >= limit) return matches;
+        }
       } else {
         for (final phone in contact.phoneNumbers) {
           final phoneDigits = phone.replaceAll(RegExp(r'\D'), '');
-          final matchesDigits = queryDigits.isNotEmpty && phoneDigits.contains(queryDigits);
-          final matchesName = contact.name.toLowerCase().contains(lowerQuery);
-          if (matchesDigits || matchesName) {
+          final matchesDigits = queryDigits.isNotEmpty
+              ? phoneDigits.contains(queryDigits)
+              : phone.toLowerCase().contains(lowerQuery);
+          if (matchesDigits) {
             matches.add(ContactSearchMatch(contact: contact, primaryPhone: phone));
             if (matches.length >= limit) return matches;
           }
@@ -273,9 +285,7 @@ List<ContactSearchMatch> filterDeviceContacts(
         ));
       } else {
         final nameMatch = contact.name.toLowerCase().contains(lowerQuery);
-        final phoneMatch = queryDigits.isNotEmpty &&
-            contact.phoneNumbers.any((p) => p.replaceAll(RegExp(r'\D'), '').contains(queryDigits));
-        if (nameMatch || phoneMatch) {
+        if (nameMatch) {
           matches.add(ContactSearchMatch(
             contact: contact,
             primaryPhone: contact.hasPhones ? contact.phoneNumbers.first : null,

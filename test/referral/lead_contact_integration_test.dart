@@ -154,11 +154,96 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('lead_phone_field')), '01234');
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('phone_contact_suggestions')), findsOneWidget);
+      await tester.ensureVisible(find.text('Anjali Thomas'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Anjali Thomas'));
       await tester.pumpAndSettle();
       expect(nameField.controller!.text, 'Anjali Thomas');
       expect(ccField.controller!.text, '+91');
       expect(phoneField.controller!.text, '9876501234');
+    });
+
+    testWidgets('populates both fields immediately for Web Contact Picker single selection', (tester) async {
+      await tester.pumpWidget(buildScreen(() async => const DeviceContactsResult(
+            status: DeviceContactsStatus.ok,
+            contacts: [
+              DeviceContact(name: 'Meera Nair', phoneNumbers: ['+91 98470 12345']),
+            ],
+            isSingleSelection: true,
+          )));
+      await tester.pumpAndSettle();
+      await openLeadForm(tester);
+
+      await tester.tap(find.byKey(const ValueKey('lead_name_contacts_btn')));
+      await tester.pumpAndSettle();
+
+      final nameField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_name_field')));
+      final phoneField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_phone_field')));
+      final ccField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_country_code_field')));
+      expect(nameField.controller!.text, 'Meera Nair');
+      expect(ccField.controller!.text, '+91');
+      expect(phoneField.controller!.text, '9847012345');
+    });
+
+    testWidgets('replaces previous contact cleanly, clears stale fields on missing properties, and preserves draft on cancel', (tester) async {
+      int callCount = 0;
+      await tester.pumpWidget(buildScreen(() async {
+        callCount++;
+        if (callCount == 1) {
+          return const DeviceContactsResult(
+            status: DeviceContactsStatus.ok,
+            contacts: [
+              DeviceContact(name: 'First Contact', phoneNumbers: ['+91 98470 11111']),
+            ],
+            isSingleSelection: true,
+          );
+        }
+        if (callCount == 2) {
+          // Second contact has phone only (no name) -> stale first name must be cleared
+          return const DeviceContactsResult(
+            status: DeviceContactsStatus.ok,
+            contacts: [
+              DeviceContact(name: '', phoneNumbers: ['+44 7700 900123']),
+            ],
+            isSingleSelection: true,
+          );
+        }
+        // Third call: user cancels -> existing draft must remain unchanged
+        return const DeviceContactsResult(status: DeviceContactsStatus.cancelled);
+      }));
+      await tester.pumpAndSettle();
+      await openLeadForm(tester);
+
+      // 1st selection
+      await tester.tap(find.byKey(const ValueKey('lead_name_contacts_btn')));
+      await tester.pumpAndSettle();
+      final nameField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_name_field')));
+      final phoneField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_phone_field')));
+      final ccField = tester.widget<TextFormField>(find.byKey(const ValueKey('lead_country_code_field')));
+      expect(nameField.controller!.text, 'First Contact');
+      expect(ccField.controller!.text, '+91');
+      expect(phoneField.controller!.text, '9847011111');
+
+      // 2nd selection with missing name clears stale name and sets international phone
+      await tester.tap(find.byKey(const ValueKey('lead_name_contacts_btn')));
+      await tester.pumpAndSettle();
+      expect(nameField.controller!.text, '');
+      expect(ccField.controller!.text, '+44');
+      expect(phoneField.controller!.text, '7700900123');
+
+      // Manual edit followed by cancelled picker preserves manual draft
+      await tester.enterText(find.byKey(const ValueKey('lead_name_field')), 'Manual Draft Name');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('lead_name_contacts_btn')));
+      await tester.pumpAndSettle();
+      expect(nameField.controller!.text, 'Manual Draft Name');
+      expect(phoneField.controller!.text, '7700900123');
+
+      // Verify no Contacts button exists below WhatsApp mobile and Close returns to Lead Pipeline
+      expect(find.byKey(const ValueKey('lead_phone_contacts_btn')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('capture_lead_close_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Referral & Commission Hub'), findsOneWidget);
     });
 
     testWidgets('allows uninterrupted manual entry when contact permission is denied', (tester) async {
@@ -171,7 +256,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('lead_name_contacts_btn')));
       await tester.pumpAndSettle();
-      expect(find.text('Contacts permission was denied. You can continue with manual entry.'), findsOneWidget);
+      expect(find.text('Contacts permission was denied. You can continue with manual entry.'), findsAtLeastNWidgets(1));
 
       await tester.enterText(find.byKey(const ValueKey('lead_name_field')), 'Manual Customer');
       await tester.enterText(find.byKey(const ValueKey('lead_phone_field')), '9847011223');

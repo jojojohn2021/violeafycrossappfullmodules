@@ -557,6 +557,9 @@ export function resolveLeadTemplateLanguage(cfg: Record<string, any>): string {
 }
 /** Meta error code for template parameter-count mismatch. */
 const META_PARAM_MISMATCH = 132000;
+/** Meta error code for template parameter-format mismatch (e.g. missing/unexpected image header). */
+const META_PARAM_FORMAT_MISMATCH = 132012;
+const DEFAULT_LEAD_HEADER_IMAGE_URL = "https://www.leafymart.com/icons/Icon-512.png";
 
 /**
  * Welcome template (global/config.whatsappTemplateleadadd) sent to a newly saved lead's
@@ -599,8 +602,35 @@ export async function sendLeadAddedNotification(deps: NotifyDeps, leadId: string
     }
 
     const name = sanitizeParam(lead.name || lead.contactName, "Customer");
-    let result = await postWithRetry(fetchImpl, waCfg.value.endpoint, waCfg.value.token,
-      buildTemplatePayload(digits, tpl.value, language, [name]));
+    const referrerName = sanitizeParam(
+      lead.referralpartner || lead.referralPartner || lead.partnerName,
+      "Your friend"
+    );
+    const configuredHeaderImage = String(
+      cfg?.whatsappTemplateleadaddImage || cfg?.whatsappLeadHeaderImage || ""
+    ).trim();
+    const headerImageUrl = /^https?:\/\//i.test(configuredHeaderImage)
+      ? configuredHeaderImage
+      : DEFAULT_LEAD_HEADER_IMAGE_URL;
+
+    const withHeaderPayload: any = buildTemplatePayload(digits, tpl.value, language, [name, referrerName]);
+    withHeaderPayload.template.components = [
+      {
+        type: "header",
+        parameters: [{ type: "image", image: { link: headerImageUrl } }],
+      },
+      ...withHeaderPayload.template.components,
+    ];
+
+    let result = await postWithRetry(fetchImpl, waCfg.value.endpoint, waCfg.value.token, withHeaderPayload);
+    if (!result.ok && Number(result.errorCode) === META_PARAM_FORMAT_MISMATCH) {
+      result = await postWithRetry(fetchImpl, waCfg.value.endpoint, waCfg.value.token,
+        buildTemplatePayload(digits, tpl.value, language, [name, referrerName]));
+    }
+    if (!result.ok && Number(result.errorCode) === META_PARAM_MISMATCH) {
+      result = await postWithRetry(fetchImpl, waCfg.value.endpoint, waCfg.value.token,
+        buildTemplatePayload(digits, tpl.value, language, [name]));
+    }
     if (!result.ok && Number(result.errorCode) === META_PARAM_MISMATCH) {
       const noParams: any = buildTemplatePayload(digits, tpl.value, language, []);
       delete noParams.template.components;

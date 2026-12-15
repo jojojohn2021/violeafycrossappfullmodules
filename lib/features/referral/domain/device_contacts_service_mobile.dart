@@ -16,6 +16,9 @@ Future<DeviceContactsResult> fetchPlatformDeviceContacts() async {
     }
 
     final status = (response['status'] ?? '').toString().toLowerCase();
+    if (status == 'cancelled') {
+      return const DeviceContactsResult(status: DeviceContactsStatus.cancelled);
+    }
     if (status == 'denied' || status == 'restricted') {
       return const DeviceContactsResult(
         status: DeviceContactsStatus.denied,
@@ -60,10 +63,19 @@ Future<DeviceContactsResult> fetchPlatformDeviceContacts() async {
       }
     }
 
-    contacts.sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+    final isSingleSelection = response['isSingleSelection'] == true || contacts.length <= 1;
+    if (!isSingleSelection) {
+      contacts.sort((a, b) {
+        final aPhoneOnly = isPhoneLikeName(a.name);
+        final bPhoneOnly = isPhoneLikeName(b.name);
+        if (aPhoneOnly != bPhoneOnly) return aPhoneOnly ? 1 : -1;
+        return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+      });
+    }
     return DeviceContactsResult(
       status: DeviceContactsStatus.ok,
       contacts: contacts,
+      isSingleSelection: isSingleSelection,
     );
   } on MissingPluginException {
     return const DeviceContactsResult(

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html>
+
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,8 +19,11 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
-
+  <meta name="description" content="LeafyMart">
+  <meta property="og:site_name" content="LeafyMart">
+  <meta property="og:title" content="LeafyMart">
+  <meta property="og:description" content="Shop online at LeafyMart">
+  <meta name="twitter:card" content="summary_large_image">
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -27,9 +31,9 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png?v=6.0.0">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/x-icon" href="favicon.ico?v=6.0.0"/>
-  <link rel="icon" type="image/png" href="favicon.png?v=6.0.0"/>
-  <link rel="shortcut icon" type="image/png" href="favicon.png?v=6.0.0"/>
+  <link rel="icon" type="image/x-icon" href="favicon.ico?v=6.0.0" />
+  <link rel="icon" type="image/png" href="favicon.png?v=6.0.0" />
+  <link rel="shortcut icon" type="image/png" href="favicon.png?v=6.0.0" />
 
   <title>LeafyMart - Connect,Refer,Earn</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,7 +42,7 @@
   <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
   <script src="https://sdk.cashfree.com/js/v3/cashfree.js" defer></script>
   <script>
-    window.addEventListener('OPEN_CASHFREE_CHECKOUT', function(e) {
+    window.addEventListener('OPEN_CASHFREE_CHECKOUT', function (e) {
       var detail = e.detail || {};
       var callbackName = detail.callbackName;
       try {
@@ -53,10 +57,10 @@
         cashfree.checkout({
           paymentSessionId: detail.paymentSessionId,
           redirectTarget: '_modal'
-        }).then(function(result) {
+        }).then(function (result) {
           if (result && result.error) {
             var isDismissed = (result.error.message || '').toLowerCase().indexOf('cancel') !== -1 ||
-                              (result.error.message || '').toLowerCase().indexOf('closed') !== -1;
+              (result.error.message || '').toLowerCase().indexOf('closed') !== -1;
             window.dispatchEvent(new CustomEvent(callbackName, {
               detail: JSON.stringify({
                 outcome: isDismissed ? 'cancelled' : 'failed',
@@ -69,7 +73,7 @@
               detail: JSON.stringify({ outcome: 'success' })
             }));
           }
-        }).catch(function(err) {
+        }).catch(function (err) {
           window.dispatchEvent(new CustomEvent(callbackName, {
             detail: JSON.stringify({ outcome: 'failed', message: (err && err.message) || 'Cashfree checkout error' })
           }));
@@ -80,9 +84,92 @@
         }));
       }
     });
+
+    window.addEventListener('OPEN_LEAFY_CONTACT_PICKER', function (e) {
+      var rawDetail = e ? e.detail : null;
+      var callbackName = typeof rawDetail === 'string'
+        ? rawDetail
+        : (rawDetail && typeof rawDetail === 'object' ? rawDetail.callbackName : '');
+      var reply = function (payload) {
+        if (!callbackName) return;
+        window.dispatchEvent(new CustomEvent(callbackName, {
+          detail: JSON.stringify(payload)
+        }));
+      };
+      try {
+        if (!window.isSecureContext || !navigator.contacts || typeof navigator.contacts.select !== 'function') {
+          reply({
+            status: 'unsupported',
+            message: 'Phone contact picker is not supported in this browser. You can enter details manually.'
+          });
+          return;
+        }
+        // Call navigator.contacts.select synchronously inside the user-gesture event handler.
+        navigator.contacts.select(['name', 'tel'], { multiple: false }).then(function (contacts) {
+          if (!contacts || !contacts.length) {
+            reply({
+              status: 'empty_selection',
+              message: 'No contact details were returned by the browser. Please try again or enter manually.'
+            });
+            return;
+          }
+          var toStrings = function (val) {
+            if (!val) return [];
+            if (typeof val === 'string') {
+              var s = val.trim();
+              return s ? [s] : [];
+            }
+            var arr = Array.isArray(val) ? val : (typeof val[Symbol.iterator] === 'function' ? Array.from(val) : []);
+            var out = [];
+            for (var j = 0; j < arr.length; j++) {
+              var item = arr[j];
+              var str = (item && typeof item === 'object' && 'value' in item) ? String(item.value || '').trim() : String(item || '').trim();
+              if (str) out.push(str);
+            }
+            return out;
+          };
+          var normalized = [];
+          for (var i = 0; i < contacts.length; i++) {
+            var c = contacts[i] || {};
+            var names = toStrings(c.name);
+            var tels = toStrings(c.tel);
+            if (names.length > 0 || tels.length > 0) {
+              normalized.push({ name: names[0] || '', phones: tels });
+            }
+          }
+          if (!normalized.length) {
+            reply({
+              status: 'empty',
+              message: 'No contact name or phone number was shared. Please ensure Names and Phone numbers are selected or enter manually.'
+            });
+            return;
+          }
+          reply({ status: 'ok', contacts: normalized });
+        }).catch(function (err) {
+          var errName = (err && err.name) ? String(err.name) : '';
+          var errMsg = (err && err.message) ? String(err.message) : String(err || '');
+          if (errName === 'AbortError' || errMsg.toLowerCase().indexOf('cancel') !== -1) {
+            reply({
+              status: 'cancelled',
+              message: 'Contact selection was cancelled (' + (errName || 'cancelled') + '). You can enter details manually.'
+            });
+            return;
+          }
+          reply({
+            status: 'error',
+            message: 'Contact picker error (' + (errName || 'unknown') + '). You can enter details manually.'
+          });
+        });
+      } catch (err) {
+        reply({
+          status: 'unsupported',
+          message: 'Unable to open browser contact picker. You can enter details manually.'
+        });
+      }
+    });
   </script>
   <script>
-    window.addEventListener('OPEN_RAZORPAY_CHECKOUT', function(e) {
+    window.addEventListener('OPEN_RAZORPAY_CHECKOUT', function (e) {
       var detail = e.detail || {};
       var options = JSON.parse(detail.options || '{}');
       var callbackName = detail.callbackName;
@@ -90,7 +177,7 @@
       delete options.callback_url;
       delete options.redirect;
 
-      options.handler = function(response) {
+      options.handler = function (response) {
         window.dispatchEvent(new CustomEvent(callbackName, {
           detail: JSON.stringify({
             outcome: 'success',
@@ -101,7 +188,7 @@
         }));
       };
       options.modal = {
-        ondismiss: function() {
+        ondismiss: function () {
           window.dispatchEvent(new CustomEvent(callbackName, {
             detail: JSON.stringify({ outcome: 'cancelled' })
           }));
@@ -117,13 +204,13 @@
           return;
         }
         var rzp = new Razorpay(options);
-        rzp.on('payment.failed', function(response) {
+        rzp.on('payment.failed', function (response) {
           window.dispatchEvent(new CustomEvent(callbackName, {
             detail: JSON.stringify({ outcome: 'failed' })
           }));
         });
         rzp.open();
-      } catch(err) {
+      } catch (err) {
         console.error('Razorpay Web JS Error:', err);
         window.dispatchEvent(new CustomEvent(callbackName, {
           detail: JSON.stringify({ outcome: 'failed' })
@@ -132,6 +219,7 @@
     });
   </script>
 </head>
+
 <body>
   <!--
     You can customize the "flutter_bootstrap.js" script.
@@ -143,4 +231,5 @@
   -->
   <script src="flutter_bootstrap.js" async></script>
 </body>
+
 </html>
