@@ -933,6 +933,28 @@ app.get("/api/data/:collectionName", async (req, res) => {
       const orders = await fetchUserScopedSalesOrders(authenticatedUser);
       return res.json(orders);
     }
+    if (collectionName === 'leads') {
+      const authenticatedUser = await getAuthenticatedUser(req);
+      if (authenticatedUser) {
+        const customer = await findCustomerByAuthUser(authenticatedUser);
+        const rawUserMobile =
+          authenticatedUser.phone_number ||
+          authenticatedUser.phoneNumber ||
+          customer?.mobileNumberpluscode ||
+          customer?.mobileNumber ||
+          '';
+        const normalizedUserMobile = sanitizeMobileNumber(rawUserMobile);
+        if (!normalizedUserMobile) {
+          return res.json([]);
+        }
+        const docs = await getCollectionDocs('leads');
+        const scopedLeads = docs.filter((lead: any) => {
+          const refMobile = String(lead?.referralmobileno || '').trim();
+          return refMobile.length > 0 && sanitizeMobileNumber(refMobile) === normalizedUserMobile;
+        });
+        return res.json(scopedLeads);
+      }
+    }
     const docs = await getCollectionDocs(collectionName);
     return res.json(docs);
   } catch (err: any) {
@@ -2102,6 +2124,69 @@ app.delete("/api/data/:collectionName/:id", async (req, res) => {
     });
   }
   try {
+    if (collectionName === 'leads') {
+      const leadRef = adminDb.collection('leads').doc(id);
+      const leadSnap = await leadRef.get();
+      if (leadSnap.exists) {
+        const leadData: any = leadSnap.data() || {};
+        const leadPhoneRaw = String(leadData.mobileNumberpluscode || leadData.phone || '').trim();
+        const leadPhoneE164 = sanitizeMobileNumber(leadPhoneRaw);
+        const leadPhone10 = get10DigitMobile(leadPhoneRaw);
+
+        // Identify any customer document linked to this lead by leadslinkid or mobile number
+        const matchingCustomerIds = new Set<string>();
+        const customers = await getCollectionDocs('customers');
+        for (const c of customers) {
+          const cMobile10 = get10DigitMobile(c.mobileNumberpluscode || c.mobileNumber || c.phone || '');
+          const cMobileE164 = sanitizeMobileNumber(c.mobileNumberpluscode || c.mobileNumber || c.phone || '');
+          if (
+            c.leadslinkid === id ||
+            c.leadId === id ||
+            (leadPhone10.length === 10 && cMobile10 === leadPhone10) ||
+            (leadPhoneE164 && cMobileE164 === leadPhoneE164)
+          ) {
+            if (c.id) matchingCustomerIds.add(String(c.id));
+            if (c.authUid) matchingCustomerIds.add(String(c.authUid));
+            if (c.customerId) matchingCustomerIds.add(String(c.customerId));
+          }
+        }
+
+        // Check if this lead/customer has any sales transaction in sales_orders
+        const salesOrders = await getCollectionDocs('sales_orders');
+        const hasSalesOrder = salesOrders.some((ord: any) => {
+          const ordCustId = String(ord.customerId || ord.userId || '').trim();
+          if (ordCustId && matchingCustomerIds.has(ordCustId)) return true;
+
+          const ordRawMobile =
+            ord.customerMobile ||
+            ord.contactNo ||
+            ord.phone ||
+            ord.mobile ||
+            ord.shippingAddress?.mobileNumber ||
+            ord.deliveryAddress?.mobileNumber ||
+            ord.orderPayload?.customerMobile ||
+            '';
+          const ordE164 = sanitizeMobileNumber(ordRawMobile);
+          const ord10 = get10DigitMobile(ordRawMobile);
+          if (leadPhoneE164 && ordE164 && ordE164 === leadPhoneE164) return true;
+          if (leadPhone10.length === 10 && ord10.length === 10 && ord10 === leadPhone10) return true;
+          return false;
+        });
+
+        if (hasSalesOrder) {
+          await leadRef.set(
+            { status: 'Qualified', updatedAt: new Date().toISOString() },
+            { merge: true }
+          );
+          return res.status(409).json({
+            success: false,
+            blocked: true,
+            statusUpdatedTo: 'Qualified',
+            error: 'This lead has already made a sales transaction and cannot be deleted. Lead status has been updated to Qualified.',
+          });
+        }
+      }
+    }
     await adminDb.collection(collectionName).doc(id).delete();
     return res.json({ success: true });
   } catch (err: any) {

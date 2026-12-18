@@ -137,13 +137,21 @@ class Lead {
     this.productId,
   });
 
+  static String normalizeStatus(dynamic rawStatus) {
+    final s = (rawStatus ?? '').toString().trim().toLowerCase();
+    if (s == 'qualified') return 'Qualified';
+    if (s == 'unqualified') return 'Unqualified';
+    if (s == 'new' || s.isEmpty) return 'New';
+    return rawStatus.toString().trim();
+  }
+
   factory Lead.fromJson(Map<String, dynamic> json) => Lead(
     id: json['id'] ?? '',
     name: json['name'] ?? '',
     email: json['email'] ?? '',
     phone: json['phone'] ?? '',
     countrymobilecode: json['countrymobilecode'] ?? json['countryMobileCode'] ?? '+91',
-    status: json['status'] ?? 'New',
+    status: normalizeStatus(json['status']),
     score: (json['score'] ?? 0).toDouble(),
     source: json['source'] ?? '',
     assignedTo: json['assignedTo'] ?? '',

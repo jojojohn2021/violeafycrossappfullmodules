@@ -10,36 +10,31 @@ class ShoppingRepository {
   final ApiClient _apiClient = ApiClient();
   final FirebaseFirestore? firestore;
   String? lastLeadSaveError;
+  String? lastLeadDeleteError;
+  bool lastLeadDeleteBlockedBySales = false;
 
   ShoppingRepository({this.firestore});
 
-  static List<Lead> filterLeadsForCurrentUser(List<Lead> leads, CustomerPerformance? currentUser) {
-    if (currentUser == null) return const [];
+  /// Strictly restricts Lead Pipeline listing across all platforms (Web, Android, iOS):
+  /// only leads whose `referralmobileno` matches the logged-in user's normalized mobile number are returned.
+  static List<Lead> filterLeadsForCurrentUser(
+    List<Lead> leads,
+    CustomerPerformance? currentUser, {
+    String? authPhoneNumber,
+  }) {
+    final rawUserMobile = [
+      authPhoneNumber ?? '',
+      currentUser?.mobileNumberpluscode ?? '',
+      currentUser?.mobileNumber ?? '',
+    ].firstWhere((v) => v.trim().isNotEmpty, orElse: () => '');
 
-    final userReferralCodes = <String>{
-      currentUser.referralCode ?? '',
-      currentUser.id,
-      currentUser.mobileNumber,
-      currentUser.mobileNumberpluscode,
-      currentUser.name,
-    }.where((value) => value.trim().isNotEmpty).toSet();
-
-    if (userReferralCodes.isEmpty) return leads;
+    final normalizedUserMobile = sanitizeMobileNumber(rawUserMobile);
+    if (normalizedUserMobile.isEmpty) return const [];
 
     return leads.where((lead) {
-      final leadReferralCode = (lead.referralCode ?? '').trim();
-      final leadReferralPartner = (lead.referralPartner ?? '').trim();
-      final leadReferralMobile = (lead.referralmobileno ?? '').trim();
-      final customerPhone = (currentUser.mobileNumber).trim();
-      final customerMobileWithCode = (currentUser.mobileNumberpluscode).trim();
-
-      final matchesReferralCode = leadReferralCode.isNotEmpty && userReferralCodes.contains(leadReferralCode);
-      final matchesCustomerId = leadReferralCode.isNotEmpty && leadReferralCode == currentUser.id;
-      final matchesPartnerName = leadReferralPartner.isNotEmpty && leadReferralPartner == currentUser.name;
-      final matchesPartnerPhone = leadReferralMobile.isNotEmpty &&
-          (leadReferralMobile == customerPhone || leadReferralMobile == customerMobileWithCode);
-
-      return matchesReferralCode || matchesCustomerId || matchesPartnerName || matchesPartnerPhone;
+      final rawReferralMobile = (lead.referralmobileno ?? '').trim();
+      if (rawReferralMobile.isEmpty) return false;
+      return sanitizeMobileNumber(rawReferralMobile) == normalizedUserMobile;
     }).toList();
   }
 
@@ -907,7 +902,11 @@ class ShoppingRepository {
     }
 
     final currentUser = await getCurrentCustomer();
-    return filterLeadsForCurrentUser(leads, currentUser);
+    String? authPhone;
+    try {
+      authPhone = firebase_auth.FirebaseAuth.instance.currentUser?.phoneNumber;
+    } catch (_) {}
+    return filterLeadsForCurrentUser(leads, currentUser, authPhoneNumber: authPhone);
   }
 
   Future<bool> saveLead(Lead lead) async {
@@ -987,18 +986,37 @@ class ShoppingRepository {
     }
   }
 
-  Future<bool> deleteLead(String id) async {
+  Future<({bool deleted, bool blockedBySales, String? message})> deleteLeadWithVerification(String id) async {
+    lastLeadDeleteError = null;
+    lastLeadDeleteBlockedBySales = false;
     try {
-      if (firestore != null) {
-        await firestore!.collection('leads').doc(id).delete().timeout(const Duration(seconds: 5));
-      } else {
-        await _apiClient.delete('/api/data/leads/$id');
+      final response = await _apiClient.delete('/api/data/leads/$id');
+      if (response is Map && response['blocked'] == true) {
+        final msg = response['error']?.toString() ??
+            'Cannot delete this lead because a sales transaction already exists. Status has been updated to Qualified.';
+        lastLeadDeleteBlockedBySales = true;
+        lastLeadDeleteError = msg;
+        return (deleted: false, blockedBySales: true, message: msg);
       }
-      return true;
+      return (deleted: true, blockedBySales: false, message: null);
+    } on AppException catch (e) {
+      final lower = e.message.toLowerCase();
+      final isSalesBlocked = e.statusCode == 409 ||
+          lower.contains('sales transaction') ||
+          lower.contains('qualified');
+      lastLeadDeleteBlockedBySales = isSalesBlocked;
+      lastLeadDeleteError = e.message;
+      return (deleted: false, blockedBySales: isSalesBlocked, message: e.message);
     } catch (e) {
       debugPrint('[ShoppingRepository] Error deleting lead: $e');
-      return false;
+      lastLeadDeleteError = 'Unable to delete lead. Please try again.';
+      return (deleted: false, blockedBySales: false, message: lastLeadDeleteError);
     }
+  }
+
+  Future<bool> deleteLead(String id) async {
+    final res = await deleteLeadWithVerification(id);
+    return res.deleted;
   }
 
   Future<bool> saveCustomer(CustomerPerformance customer) async {

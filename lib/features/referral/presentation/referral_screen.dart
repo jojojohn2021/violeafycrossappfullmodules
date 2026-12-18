@@ -721,7 +721,7 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'whatsapp', child: Text('WhatsApp welcome')),
                     PopupMenuItem(value: 'score', child: Text('Increase score')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete lead')),
+                    PopupMenuItem(value: 'delete', enabled: false, child: Text('Delete lead')),
                   ],
                 ),
               ],
@@ -832,7 +832,34 @@ class _ReferralScreenState extends ConsumerState<ReferralScreen> with SingleTick
       final updated = Lead(id: lead.id, name: lead.name, email: lead.email, phone: lead.phone, status: lead.status, score: (lead.score + 10).clamp(0, 100), source: lead.source, assignedTo: lead.assignedTo, createdAt: lead.createdAt, value: lead.value, referralCode: lead.referralCode, referralPartner: lead.referralPartner, referralmobileno: lead.referralmobileno, pincode: lead.pincode, productId: lead.productId);
       if (await ref.read(shoppingRepositoryProvider).saveLead(updated)) ref.invalidate(leadsProvider);
     } else if (action == 'delete') {
-      if (await ref.read(shoppingRepositoryProvider).deleteLead(lead.id)) { ref.invalidate(leadsProvider); _message('Lead deleted.'); }
+      final res = await ref.read(shoppingRepositoryProvider).deleteLeadWithVerification(lead.id);
+      if (!mounted) return;
+      if (res.deleted) {
+        ref.invalidate(leadsProvider);
+        _message('Lead deleted.');
+      } else if (res.blockedBySales) {
+        _pending.remove(lead.id);
+        ref.invalidate(leadsProvider);
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Cannot Delete Lead', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+            content: Text(
+              res.message ??
+                  'This lead has already made a sales transaction and cannot be deleted. Lead status has been updated to Qualified.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                style: FilledButton.styleFrom(backgroundColor: AppColors.primaryGreen),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      } else {
+        _message(res.message ?? 'Unable to delete lead. Please try again.');
+      }
     } else {
       final text = 'Hello ${lead.name}, Natasha here from Leafy ! I have customized a secure sales dashboard for you. Are you tomorrow at 10 AM free for a brief 10 min setup sync?';
       final phone = lead.phone.replaceAll(RegExp(r'\D'), '');

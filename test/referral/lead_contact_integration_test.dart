@@ -5,6 +5,7 @@ import 'package:leafy_webapp/features/referral/domain/lead_contact_utils.dart';
 import 'package:leafy_webapp/features/referral/presentation/referral_screen.dart';
 import 'package:leafy_webapp/models/models.dart';
 import 'package:leafy_webapp/providers/app_providers.dart';
+import 'package:leafy_webapp/repositories/shopping_repository.dart';
 
 void main() {
   group('lead_contact_utils normalization & search', () {
@@ -74,6 +75,94 @@ void main() {
 
       final byPhone = filterDeviceContacts(contacts, '50123', byPhone: true);
       expect(byPhone.length, 2); // Anjali (+91 9876501234) and Rahul (+971 501234567)
+    });
+
+    test('filterLeadsForCurrentUser strictly lists only leads where referralmobileno matches logged-in mobile', () {
+      final lead = Lead(
+        id: 'lead_1797566784903',
+        name: 'Test Lead',
+        email: '',
+        phone: '9645186518',
+        status: 'New',
+        score: 40,
+        source: 'WhatsApp',
+        assignedTo: 'Tony Stark',
+        createdAt: '2026-12-18T00:00:00Z',
+        value: 10000,
+        referralCode: 'REF_OWNER_1',
+        referralPartner: 'Owner',
+        referralmobileno: '+918547856353',
+      );
+
+      final referrerCustomer = CustomerPerformance(
+        id: 'REF_OWNER_1',
+        name: 'Owner',
+        company: '',
+        email: '',
+        mobileNumber: '8547856353',
+        mobileNumberpluscode: '+918547856353',
+        address: '',
+        state: '',
+        district: '',
+        pincode: '',
+        totalSpent: 0,
+        dealsClosed: 0,
+        satisfactionScore: 5,
+        lastOrderDate: '',
+        tier: 'Bronze',
+      );
+
+      // Lead user who was referred by REF_OWNER_1 (their referralCode is REF_OWNER_1)
+      final referredCustomer = CustomerPerformance(
+        id: 'CUST_9645',
+        name: 'Test Lead',
+        company: '',
+        email: '',
+        mobileNumber: '9645186518',
+        mobileNumberpluscode: '+919645186518',
+        address: '',
+        state: '',
+        district: '',
+        pincode: '',
+        totalSpent: 0,
+        dealsClosed: 0,
+        satisfactionScore: 5,
+        lastOrderDate: '',
+        tier: 'Bronze',
+        referralCode: 'REF_OWNER_1',
+      );
+
+      // Referrer (+918547856353) sees the lead (even if customer record is null and only authPhoneNumber is available)
+      expect(
+        ShoppingRepository.filterLeadsForCurrentUser([lead], referrerCustomer).map((l) => l.id).toList(),
+        ['lead_1797566784903'],
+      );
+      expect(
+        ShoppingRepository.filterLeadsForCurrentUser([lead], null, authPhoneNumber: '+918547856353')
+            .map((l) => l.id)
+            .toList(),
+        ['lead_1797566784903'],
+      );
+
+      // Lead user (9645186518) MUST NOT see referrer's leads
+      expect(
+        ShoppingRepository.filterLeadsForCurrentUser([lead], referredCustomer, authPhoneNumber: '+919645186518'),
+        isEmpty,
+      );
+
+      // Lowercase Firestore status 'qualified' normalizes to 'Qualified' so it is never hidden
+      final parsedLowerStatus = Lead.fromJson({
+        'id': 'lead_1797566784903',
+        'name': 'Pavana Designer',
+        'phone': '9645186518',
+        'status': 'qualified',
+        'referralmobileno': '+918547856353',
+      });
+      expect(parsedLowerStatus.status, 'Qualified');
+      expect(
+        ShoppingRepository.filterLeadsForCurrentUser([parsedLowerStatus], referrerCustomer).length,
+        1,
+      );
     });
   });
 
